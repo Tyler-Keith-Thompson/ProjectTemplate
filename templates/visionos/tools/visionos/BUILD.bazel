@@ -1,0 +1,14 @@
+# The visionOS simulator tests' runner (VISIONOS_SIMULATOR_TESTS in scripts/modules.py), which every
+# generated visionos_unit_test names (tools/apple_simulator holds the rule).
+
+load("//tools/apple_simulator:test_runner.bzl", "apple_simulator_test_runner")
+
+# The runtime is the one Xcode's visionOS SDK names, so only the device type is chosen here: one the
+# current runtime offers (`xcrun simctl list devicetypes`). The runner makes a simulator of its own
+# for each device type and runtime.
+apple_simulator_test_runner(
+    name = "runner",
+    device_type = "Apple Vision Pro",
+    platform = "visionos",
+    visibility = ["//visibility:public"],
+)

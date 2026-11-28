@@ -27,7 +27,10 @@ tools/snapshots/                 assertBazelSnapshot: snapshot references read f
 Apps/ProjectName/                The iOS app: the composition root, Info.plist and the ios_application (`manual`) <!-- ios:line -->
 tools/test_host/                 The empty app every simulator test runs inside, so windows get a scene <!-- simulator:line -->
 tools/ui_test/                   The runner every UI test (`ios_ui_test`) takes, or its pre-action for one's own: it uninstalls the app first <!-- simulator:line -->
-tools/watchos/                   The watchOS simulator tests' runner, and the rule that builds them for watchOS devices <!-- watchos:line -->
+tools/watchos/                   The watchOS simulator tests' runner (WATCH_SIMULATOR_TESTS) <!-- watchos:line -->
+tools/tvos/                      The tvOS simulator tests' runner (TVOS_SIMULATOR_TESTS) <!-- tvos:line -->
+tools/visionos/                  The visionOS simulator tests' runner (VISIONOS_SIMULATOR_TESTS) <!-- visionos:line -->
+tools/apple_simulator/           The runner rule those take, and the rule that builds the tests for devices <!-- apple_simulator:line -->
 tools/iphone/                    The scripts `just phone-install` and `just phone-provision` run, and their test <!-- app:line -->
 Sources/GreetingsUI/             GreetingCard, a SwiftUI view of a Greeting for macOS and iOS <!-- views:line -->
 Tests/GreetingsUITests/          Its ViewInspector and snapshot tests, run on the Mac; __Snapshots__ the references <!-- views:line -->
@@ -159,10 +162,12 @@ Every shell command gets a timeout. macOS has no `timeout`; use
 - Exit tests (`#expect(processExitsWith:)`) go in files of their own, apart from the other tests: <!-- wasm:line -->
   builds for platforms that cannot start a child process leave those files out. <!-- wasm:line -->
 - Exit tests (`#expect(processExitsWith:)`) go in files of their own, apart from the other tests. <!-- !wasm:line -->
-- A test target in `WATCH_SIMULATOR_TESTS` (`scripts/modules.py`) runs in the watchOS simulator <!-- watchos:line -->
-  (`<Target>WatchSimulator`) and is built and linked for watchOS devices (`<Target>WatchDevice`), <!-- watchos:line -->
-  under `just test` on a Mac with the watchOS runtime of Xcode's SDK installed; Linux skips both. <!-- watchos:line -->
-  Its exit tests sit under `#if !os(iOS) && !os(watchOS)`. `docs/agents/module-graph.md` has the rest. <!-- watchos:line -->
+- A test target in `WATCH_SIMULATOR_TESTS`, `TVOS_SIMULATOR_TESTS` or `VISIONOS_SIMULATOR_TESTS` <!-- apple_simulator:line -->
+  (`scripts/modules.py`) runs in that simulator (`<Target>WatchSimulator`, `TVSimulator`, <!-- apple_simulator:line -->
+  `VisionSimulator`) and is built and linked for its devices (`<Target>WatchDevice`, ...), under <!-- apple_simulator:line -->
+  `just test` on a Mac with the runtime of Xcode's SDK for it installed; Linux skips both. Its exit <!-- apple_simulator:line -->
+  tests sit under `#if !os(iOS) && !os(watchOS) && !os(tvOS) && !os(visionOS)`. <!-- apple_simulator:line -->
+  `docs/agents/module-graph.md` has the rest. <!-- apple_simulator:line -->
 <!-- wasm:begin -->
 
 ### 32-bit `Int` (WebAssembly)
@@ -481,7 +486,7 @@ Watch for these:
 | `Apps/`, or how screens connect | `just smoke` <!-- app:line -->
 | A view module, or anything a view draws with | `just test` (lint, view and snapshot tests); `just record-snapshots` if it should look different, then review the images; `just spm-test` <!-- views:line --> |
 | Integer arithmetic that could overflow, or anything platform-conditional | `just wasi-test -c release --targets XTests` (a 32-bit `Int`) <!-- wasm:line --> |
-| Code under `#if os(watchOS)`, or `tools/watchos` | `bazel test` the target's `<Target>WatchSimulator` and `<Target>WatchDevice` (`WATCH_SIMULATOR_TESTS`) <!-- watchos:line --> |
+| Code under `#if os(watchOS)`, `os(tvOS)` or `os(visionOS)`, or `tools/apple_simulator` | `bazel test` the target's `<Target><Stem>Simulator` and `<Target><Stem>Device` (`WATCH_SIMULATOR_TESTS`, `TVOS_SIMULATOR_TESTS`, `VISIONOS_SIMULATOR_TESTS`) <!-- apple_simulator:line --> |
 | `Benchmarks/`, or an API the benchmarks call | `cd Benchmarks && env -u TOOLCHAINS xcrun --toolchain default swift build -c release` <!-- benchmarks:line --> |
 | `Examples/`, or an API the examples call | `just examples-test`, then each `just example-*` the change touches (`just examples` for all) <!-- examples:line --> |
 | A change meant to be faster | `just bench-simulated-compare --target <Module>Benchmarks`, not `just bench-compare` <!-- benchmarks:line --> |

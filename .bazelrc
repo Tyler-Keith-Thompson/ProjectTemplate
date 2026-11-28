@@ -35,15 +35,16 @@ build --compilation_mode=dbg
 #| build --local_resources=simulator=1
 #|  # !app:line
 # simulator:end
-# watchos:begin
+# apple_simulator:begin
 # !simulator:begin
-#| # One simulator test at a time: the watchOS simulator tests (WATCH_SIMULATOR_TESTS in
-#| # scripts/modules.py) carry SIMULATOR_TEST_TAG and share one simulator (tools/watchos). An
-#| # execution option, so it keeps the analysis cache.
+#| # One simulator test at a time: the watchOS, tvOS and visionOS simulator tests
+#| # (WATCH_SIMULATOR_TESTS and the rest in scripts/modules.py) carry SIMULATOR_TEST_TAG and share a
+#| # simulator per platform (tools/apple_simulator). An execution option, so it keeps the analysis
+#| # cache.
 #| build --local_resources=simulator=1
 #|
 # !simulator:end
-# watchos:end
+# apple_simulator:end
 # app:begin
 #| # An iPhone build (`just phone-install`, `just phone-install-release`), signed with the profile
 #| # `just phone-provision` makes. Switching to it changes the configuration, so it lets Bazel

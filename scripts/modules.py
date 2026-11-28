@@ -122,15 +122,22 @@ APPLE_ONLY_TESTS = []  # !views:line
 # tests stay on the Mac and Linux.
 SIMULATOR_TESTS = []
 
-# Test targets that also run in the watchOS simulator, by name: tests of a library module that holds
-# code for watchOS alone (`#if os(watchOS)`). Each stays in Package.swift and keeps its other
-# runners, and gains `<name>WatchSimulator`, a hostless watchos_unit_test of the same tests run by
-# tools/watchos's runner, and `<name>WatchDevice`, which builds and links that bundle for watchOS
-# devices (arm64_32). Bazel runs both on macOS alone. Its exit tests sit under
-# `#if !os(iOS) && !os(watchOS)`, as watchOS has none. Needs tools/watchos, which --watchos ships. A
-# target in PERFORMANCE_TESTS too takes only its debug tests into the simulator.
+# Test targets that also run in the watchOS, tvOS or visionOS simulator, by name: tests of a library
+# module that holds code for that platform alone (`#if os(watchOS)`, `os(tvOS)`, `os(visionOS)`).
+# Each stays in Package.swift and keeps its other runners, and gains `<name><Stem>Simulator`, a
+# hostless unit test of the same tests that tools/<platform>'s runner runs in the simulator, and
+# `<name><Stem>Device`, which builds and links that bundle for the platform's devices (watchOS's
+# arm64_32 has a 32-bit `Int`). The stems are Watch, TV and Vision (apple_simulator_platforms). Bazel
+# runs both on macOS alone. Its exit tests sit under `#if !os(iOS) && !os(watchOS) && !os(tvOS) &&
+# !os(visionOS)`, as none of those has them. Needs tools/<platform> and tools/apple_simulator, which
+# --watchos, --tvos and --visionos ship. A target in PERFORMANCE_TESTS too takes only its debug
+# tests into the simulator.
 WATCH_SIMULATOR_TESTS = []  # !watchos:line
 #| WATCH_SIMULATOR_TESTS = ["GreetingsTests"]  # watchos:line
+TVOS_SIMULATOR_TESTS = []  # !tvos:line
+#| TVOS_SIMULATOR_TESTS = ["GreetingsTests"]  # tvos:line
+VISIONOS_SIMULATOR_TESTS = []  # !visionos:line
+#| VISIONOS_SIMULATOR_TESTS = ["GreetingsTests"]  # visionos:line
 
 # Environment variables a test target's tests read, by test target name: Bazel runs a test with
 # almost none of the caller's environment, so each name listed is handed through to that target's
@@ -194,8 +201,11 @@ MODULES = [
 IOS_MODULES = []  # !app:line
 #| IOS_MODULES = ["DesignSystem", "GreetingFeature"]  # app:line
 IOS_MINIMUM = "18.0"
-# The watchOS simulator tests' deployment target (WATCH_SIMULATOR_TESTS): PLATFORMS' .watchOS.
+# The watchOS, tvOS and visionOS simulator tests' deployment targets (WATCH_SIMULATOR_TESTS,
+# TVOS_SIMULATOR_TESTS, VISIONOS_SIMULATOR_TESTS): PLATFORMS' .watchOS, .tvOS and .visionOS.
 WATCHOS_MINIMUM = "11.0"
+TVOS_MINIMUM = "18.0"
+VISIONOS_MINIMUM = "2.0"
 
 # Example modules, by name from MODULES: code that shows the library in use (a demo app's views, a
 # sample server's routes) rather than part of it. They build and test like any module, but
@@ -662,21 +672,25 @@ def check():
         assert name in dict(TEST_TARGETS), f"SIMULATOR_TESTS names unknown test target {name}"
         assert not simulator_only(name), \
             f"{name} depends on an iOS module or a Bazel label, so it runs in the simulator alone already: leave it out of SIMULATOR_TESTS"
-    for name in WATCH_SIMULATOR_TESTS:
-        assert name in dict(TEST_TARGETS), f"WATCH_SIMULATOR_TESTS names unknown test target {name}"
-        assert not simulator_only(name), \
-            f"{name} depends on an iOS module or a Bazel label, which watchOS can't build: leave it out of WATCH_SIMULATOR_TESTS"
-        assert not any(is_macro(d) for d in dict(TEST_TARGETS)[name]), \
-            f"{name} tests a compiler plugin, which only the Mac's tests can load: leave it out of WATCH_SIMULATOR_TESTS"
-    if WATCH_SIMULATOR_TESTS:
-        watchos = re.search(r"\.watchOS\(\.v(\d+)(?:_(\d+))?\)", PLATFORMS)
-        assert watchos, f"{', '.join(WATCH_SIMULATOR_TESTS)} run on watchOS (WATCH_SIMULATOR_TESTS), which PLATFORMS doesn't name"
-        assert WATCHOS_MINIMUM == f"{watchos.group(1)}.{watchos.group(2) or 0}", \
-            f"WATCHOS_MINIMUM is {WATCHOS_MINIMUM} but PLATFORMS names .watchOS(.v{watchos.group(1)}): keep the two in step"
-        assert os.path.isfile(os.path.join(ROOT, "tools", "watchos", "BUILD.bazel")), (
-            f"{', '.join(WATCH_SIMULATOR_TESTS)} run in the watchOS simulator (WATCH_SIMULATOR_TESTS), which needs "
-            "tools/watchos (its runner and the device build test) that --watchos ships: from the project template's "
-            "checkout, ./template.py add <project> --watchos")
+    for platform, _, table, minimum, os_name in apple_simulator_platforms():
+        table_name = apple_simulator_table_name(platform)
+        for name in table:
+            assert name in dict(TEST_TARGETS), f"{table_name} names unknown test target {name}"
+            assert not simulator_only(name), \
+                f"{name} depends on an iOS module or a Bazel label, which {os_name} can't build: leave it out of {table_name}"
+            assert not any(is_macro(d) for d in dict(TEST_TARGETS)[name]), \
+                f"{name} tests a compiler plugin, which only the Mac's tests can load: leave it out of {table_name}"
+        if not table:
+            continue
+        version = re.search(rf"\.{os_name}\(\.v(\d+)(?:_(\d+))?\)", PLATFORMS)
+        assert version, f"{', '.join(table)} run on {os_name} ({table_name}), which PLATFORMS doesn't name"
+        minimum_name = apple_simulator_minimum_name(platform)
+        assert minimum == f"{version.group(1)}.{version.group(2) or 0}", \
+            f"{minimum_name} is {minimum} but PLATFORMS names .{os_name}(.v{version.group(1)}): keep the two in step"
+        assert all(os.path.isfile(os.path.join(ROOT, "tools", d, "BUILD.bazel")) for d in (platform, "apple_simulator")), (
+            f"{', '.join(table)} run in the {os_name} simulator ({table_name}), which needs tools/{platform} (its "
+            f"runner) and tools/apple_simulator (the runner's rule and the device build test) that --{platform} ships: "
+            f"from the project template's checkout, ./template.py add <project> --{platform}")
     for name, variables in TEST_ENVIRONMENT.items():
         assert name in dict(TEST_TARGETS), f"TEST_ENVIRONMENT names unknown test target {name}"
         assert variables, f"TEST_ENVIRONMENT gives {name} no variables: list at least one, or leave {name} out"
@@ -693,11 +707,12 @@ def check():
         "and --simulator ship: from the project template's checkout, ./template.py add <project> --ios for "
         "an iOS app, or --simulator for the modules and their tests alone")
     # !simulator:end
-    if WATCH_SIMULATOR_TESTS:
+    platform_tests = sorted({name for _, _, table, _, _ in apple_simulator_platforms() for name in table})
+    if platform_tests:
         with open(os.path.join(ROOT, ".bazelrc")) as file:
             assert "--local_resources=simulator=" in file.read(), (
-                f"{', '.join(WATCH_SIMULATOR_TESTS)} run in the watchOS simulator (WATCH_SIMULATOR_TESTS), one at a time "
-                "through .bazelrc's --local_resources=simulator=1, which --watchos ships")
+                f"{', '.join(platform_tests)} run in the watchOS, tvOS or visionOS simulator, one at a time through "
+                ".bazelrc's --local_resources=simulator=1, which --watchos, --tvos and --visionos ship")
     simulator_tests = sorted(name for name, _ in TEST_TARGETS if simulator_test(name))
     if simulator_tests:
         with open(os.path.join(ROOT, ".bazelrc")) as file:
@@ -862,11 +877,32 @@ def simulator_label(name):
     return f"//Tests/{name}" + (f":{name}Simulator" if name in SIMULATOR_TESTS else "")
 
 
+def apple_simulator_platforms():
+    """The platforms whose simulator tests tools/apple_simulator runs: (platform as Bazel names it, the
+    stem of its targets' names, its table, its deployment target, its name in PLATFORMS)."""
+    return [
+        ("watchos", "Watch", WATCH_SIMULATOR_TESTS, WATCHOS_MINIMUM, "watchOS"),
+        ("tvos", "TV", TVOS_SIMULATOR_TESTS, TVOS_MINIMUM, "tvOS"),
+        ("visionos", "Vision", VISIONOS_SIMULATOR_TESTS, VISIONOS_MINIMUM, "visionOS"),
+    ]
+
+
+def apple_simulator_table_name(platform):
+    """The table that lists `platform`'s simulator tests, for messages."""
+    return {"watchos": "WATCH_SIMULATOR_TESTS", "tvos": "TVOS_SIMULATOR_TESTS", "visionos": "VISIONOS_SIMULATOR_TESTS"}[platform]
+
+
+def apple_simulator_minimum_name(platform):
+    """The constant that holds `platform`'s deployment target, for messages."""
+    return {"watchos": "WATCHOS_MINIMUM", "tvos": "TVOS_MINIMUM", "visionos": "VISIONOS_MINIMUM"}[platform]
+
+
 def simulator_labels(name):
     """Every simulator test that runs test target `name`: its ios_unit_test (simulator_label) when it
-    runs in the iOS simulator, and `<name>WatchSimulator` when it is in WATCH_SIMULATOR_TESTS."""
+    runs in the iOS simulator, and `<name><Stem>Simulator` for each of WATCH_SIMULATOR_TESTS,
+    TVOS_SIMULATOR_TESTS and VISIONOS_SIMULATOR_TESTS that lists it."""
     return ([simulator_label(name)] if simulator_test(name) else []) \
-        + ([f"//Tests/{name}:{name}WatchSimulator"] if name in WATCH_SIMULATOR_TESTS else [])
+        + [f"//Tests/{name}:{name}{stem}Simulator" for _, stem, table, _, _ in apple_simulator_platforms() if name in table]
 
 
 def spm_dep(d):
@@ -1494,10 +1530,10 @@ def env_inherit_attr(name):
     return "    env_inherit = [" + ", ".join(f'"{v}"' for v in variables) + "],\n"
 
 
-def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environment=None, watch=False):
+def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environment=None, platforms=()):
     """One test module: its library, the swift_test that `bazel test` runs, and the Xcode bundle; with
     `simulator`, the ios_unit_test that runs the same library in the simulator too (SIMULATOR_TESTS);
-    with `watch`, the watchos_unit_test and the device build of it (WATCH_SIMULATOR_TESTS).
+    for each of `platforms` (apple_simulator_platforms), its unit test and the device build of it.
     `environment` names the TEST_ENVIRONMENT entry its runners inherit, `name` by default."""
     env_attr = env_inherit_attr(environment or name)
     tags_attr = f"    tags = {tags},\n".replace("'", '"') if tags else ""
@@ -1554,27 +1590,24 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
         f'    deps = [":{name}Library"],\n'
         ")\n"
     ) + (simulator_half_bazel(name, deps, srcs, tags, env_attr) if simulator else "") \
-        + (watch_half_bazel(name, deps, srcs, tags, env_attr) if watch else "")
+        + "".join(platform_half_bazel(name, deps, srcs, tags, env_attr, platform) for platform in platforms)
 
 
-def watch_half_bazel(name, deps, srcs, tags, env_attr):
-    """The same tests as test target `name`'s library, built for watchOS (WATCH_SIMULATOR_TESTS): a
-    library of their own, with its fixtures' bundle (RESOURCES) as the iOS simulator half's; the
-    watchos_unit_test that runs it in the simulator; and the build of that bundle for devices."""
+def platform_half_bazel(name, deps, srcs, tags, env_attr, platform):
+    """The same tests as test target `name`'s library, built for `platform`, one of
+    apple_simulator_platforms (WATCH_SIMULATOR_TESTS, TVOS_SIMULATOR_TESTS, VISIONOS_SIMULATOR_TESTS):
+    a library of their own, with its fixtures' bundle (RESOURCES) as the iOS simulator half's; the
+    unit test that runs it in the simulator; and the build of that bundle for devices."""
+    bazel_name, stem, _, minimum, os_name = platform
+    table_name = apple_simulator_table_name(bazel_name)
     tags_attr = f"    tags = {tags},\n".replace("'", '"') if tags else ""
     data_attr = '    data = module_resources_data("Resources"),\n' if RESOURCES.get(name) else ""
-    mac_only = (
-        "    target_compatible_with = select({\n"
-        '        "@platforms//os:macos": [],\n'
-        '        "//conditions:default": ["@platforms//:incompatible"],\n'
-        "    }),\n"
-    )
     return (
-        "\n# The same tests on watchOS (WATCH_SIMULATOR_TESTS in scripts/modules.py), where the code under\n"
-        "# `#if os(watchOS)` compiles. watchOS only, so `bazel build //...` builds it through the tests\n"
+        f"\n# The same tests on {os_name} ({table_name} in scripts/modules.py), where the code under\n"
+        f"# `#if os({os_name})` compiles. {os_name} only, so `bazel build //...` builds it through the tests\n"
         "# below alone.\n"
         "swift_library(\n"
-        f'    name = "{name}WatchLibrary",\n'
+        f'    name = "{name}{stem}Library",\n'
         "    testonly = True,\n"
         "    alwayslink = True,\n"
         f"    srcs = {srcs},\n"
@@ -1582,37 +1615,41 @@ def watch_half_bazel(name, deps, srcs, tags, env_attr):
         f'    module_name = "{name}",\n'
         f"{copts_attr(name)}"
         f"{tags_attr}"
-        '    target_compatible_with = ["@platforms//os:watchos"],\n'
+        f'    target_compatible_with = ["@platforms//os:{bazel_name}"],\n'
         f"{bazel_deps(deps, testing=True, ios=True)}"
         ")\n\n"
-        "# A hostless bundle in the watchOS simulator, run by tools/watchos's runner: rules_apple's own\n"
-        f"# watchOS runner only fails. `{SIMULATOR_TEST_TAG}` runs one simulator test at a time (.bazelrc).\n"
-        "watchos_unit_test(\n"
-        f'    name = "{name}WatchSimulator",\n'
+        f"# A hostless bundle in the {os_name} simulator, run by tools/{bazel_name}'s runner: rules_apple's own\n"
+        f"# {os_name} runner only fails. `{SIMULATOR_TEST_TAG}` runs one simulator test at a time (.bazelrc).\n"
+        f"{bazel_name}_unit_test(\n"
+        f'    name = "{name}{stem}Simulator",\n'
         # The runner hands the simulator only the variables listed here, as rules_apple's does.
         f"{env_attr}"
         f'    size = "{TEST_SIZES.get(name, "medium")}",\n'
-        f'    minimum_os_version = "{WATCHOS_MINIMUM}",\n'
-        '    runner = "//tools/watchos:runner",\n'
+        f'    minimum_os_version = "{minimum}",\n'
+        f'    runner = "//tools/{bazel_name}:runner",\n'
         "    tags = [\n" + "".join(f'        "{t}",\n' for t in tags + [SIMULATOR_TEST_TAG]) + "    ],\n"
-        "    # The simulator is the Mac's alone, so elsewhere `bazel test //...` skips the bundle. watchOS\n"
-        "    # is the device build's, which builds it for the device below.\n"
+        "    # The simulator is the Mac's alone, so elsewhere `bazel test //...` skips the bundle.\n"
+        f"    # {os_name} is the device build's, which builds it for the device below.\n"
         "    target_compatible_with = select({\n"
         '        "@platforms//os:macos": [],\n'
-        '        "@platforms//os:watchos": [],\n'
+        f'        "@platforms//os:{bazel_name}": [],\n'
         '        "//conditions:default": ["@platforms//:incompatible"],\n'
         "    }),\n"
-        f'    deps = [":{name}WatchLibrary"],\n'
+        f'    deps = [":{name}{stem}Library"],\n'
         ")\n\n"
-        "# The same bundle built and linked for watchOS devices (arm64_32, a 32-bit `Int`), which no\n"
-        "# simulator runs: the build is the test.\n"
-        "watchos_device_build_test(\n"
-        f'    name = "{name}WatchDevice",\n'
+        f"# The same bundle built and linked for {os_name} devices, which no simulator runs: the build is the\n"
+        "# test.\n"
+        "apple_device_build_test(\n"
+        f'    name = "{name}{stem}Device",\n'
         '    size = "small",\n'
+        f'    platform = "{bazel_name}",\n'
         f"{tags_attr}"
         "    # The device SDK is the Mac's alone.\n"
-        f"{mac_only}"
-        f'    targets = [":{name}WatchSimulator"],\n'
+        "    target_compatible_with = select({\n"
+        '        "@platforms//os:macos": [],\n'
+        '        "//conditions:default": ["@platforms//:incompatible"],\n'
+        "    }),\n"
+        f'    targets = [":{name}{stem}Simulator"],\n'
         ")\n"
     )
 
@@ -1731,7 +1768,7 @@ def test_build_bazel(name, deps):
         # Booting a simulator takes much of a minute on its own.
         return simulator_test_build_bazel(name, deps, TEST_SIZES.get(name, "medium"))
     simulator = name in SIMULATOR_TESTS
-    watch = name in WATCH_SIMULATOR_TESTS
+    platforms = [platform for platform in apple_simulator_platforms() if name in platform[2]]
     resources_load, _, _, resources = resources_bazel(name)
     performance_load, _, _, performance_resources = resources_bazel(performance_target(name)) if name in PERFORMANCE_TESTS else ("", "", "", "")
     resources_load = resources_load or performance_load
@@ -1740,11 +1777,11 @@ def test_build_bazel(name, deps):
         "# GENERATED by scripts/modules.py — edit the table there, then run `just modules`.\n\n"
         + ('load("@rules_apple//apple:ios.bzl", "ios_unit_test")\n' if simulator else "")
         + 'load("@rules_apple//apple:macos.bzl", "macos_unit_test")\n'
-        + ('load("@rules_apple//apple:watchos.bzl", "watchos_unit_test")\n' if watch else "")
+        + "".join(f'load("@rules_apple//apple:{p[0]}.bzl", "{p[0]}_unit_test")\n' for p in sorted(platforms))
         + generated_load
         + resources_load
         + 'load("//tools:swift_rules.bzl", "swift_library", "swift_test")\n'
-        + ('load("//tools/watchos:device_build_test.bzl", "watchos_device_build_test")\n' if watch else "")
+        + ('load("//tools/apple_simulator:device_build_test.bzl", "apple_device_build_test")\n' if platforms else "")
         + "\n"
         + generated
     )
@@ -1755,14 +1792,14 @@ def test_build_bazel(name, deps):
     header += "".join(macro_library_bazel(d) for d in deps if is_macro(d))
     if name not in PERFORMANCE_TESTS:
         return (header + "# The tests, built once and linked into two runners.\n# " + excluded_note
-                + test_targets_bazel(name, deps, size, swift_srcs(name), [RELEASE_EXCLUDED_TAG], simulator, watch=watch)
+                + test_targets_bazel(name, deps, size, swift_srcs(name), [RELEASE_EXCLUDED_TAG], simulator, platforms=platforms)
                 + resources)
     return (
         header
         + "# The tests, built once and linked into two runners; the speed-reliant ones, in Performance/, are\n"
         + f"# {performance_target(name)} below. " + excluded_note
         + test_targets_bazel(name, deps, size, 'glob(["**/*.swift"], exclude = ["Performance/**"])', [RELEASE_EXCLUDED_TAG], simulator,
-                             watch=watch)
+                             platforms=platforms)
         + "\n# The speed-reliant tests (PERFORMANCE_TESTS in scripts/modules.py): debug and `--config=release`\n"
         + "# both run them.\n"
         + test_targets_bazel(performance_target(name), deps, PERFORMANCE_TEST_SIZE, 'glob(["Performance/**/*.swift"])', [],

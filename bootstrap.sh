@@ -36,9 +36,11 @@
 #   --simulator             Library or server: what simulator tests need (tools/test_host, the
 #                           simulator settings in .bazelrc, tools/ios.bzl), without an app. --ios
 #                           brings it too.
-#   --watchos               Library only: tests in the watchOS simulator and a build of them for
-#                           watchOS devices (tools/watchos, WATCH_SIMULATOR_TESTS in
-#                           scripts/modules.py), which the Greetings tests start in.
+#   --watchos, --tvos, --visionos
+#                           Library only: tests in that platform's simulator and a build of them
+#                           for its devices (tools/<platform> and tools/apple_simulator;
+#                           WATCH_SIMULATOR_TESTS, TVOS_SIMULATOR_TESTS, VISIONOS_SIMULATOR_TESTS
+#                           in scripts/modules.py), which the Greetings tests start in.
 #   --performance           Library or server: the error convention of a high-performance library.
 #                           Plain spellings trap on a precondition failure and `checked:` spellings
 #                           throw, with exit tests for every trap and AGENTS.md's Performance
@@ -60,7 +62,7 @@
 #                           workflows run in Linux containers, and its tests need a Mac.
 #   --no-benchmarks, --no-mutation, --no-fuzz,
 #                           --no-differential, --no-wasm, --no-explore, --no-views, --no-examples, --no-ios, --no-simulator,
-#                           --no-watchos, --no-performance, --no-fly,
+#                           --no-watchos, --no-tvos, --no-visionos, --no-performance, --no-fly,
 #                           --no-database, --no-trunk
 #   --yes, -y               Ask nothing.
 #   --render-only           Copy, rename and keep or drop the optional sections, then stop: no
@@ -68,14 +70,14 @@
 #
 # The template is the library type in place. The server, embedded, mcp and app types add
 # templates/<type>/ on top, --views adds templates/views/, --examples templates/examples/, --ios
-# templates/ios/, the app type, --ios and --simulator templates/simulator/, --watchos
-# templates/watchos/, and CI adds templates/ci/: the GitHub Actions workflows, kept there so
+# templates/ios/, the app type, --ios and --simulator templates/simulator/, --watchos,
+# --tvos and --visionos templates/<platform>/ and templates/apple_simulator/, and CI adds templates/ci/: the GitHub Actions workflows, kept there so
 # the template repository runs none of them. Each optional piece keeps or drops the sections marked
 # for it (.github/docs/working-on-the-template.md, "Optional pieces").
 set -euo pipefail
 
 usage() {
-    sed -n '3,67p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '3,69p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit "${1:-1}"
 }
 
@@ -91,6 +93,8 @@ EXAMPLES=""
 IOS=""
 SIMULATOR_OPTION=""
 WATCHOS=""
+TVOS=""
+VISIONOS=""
 PERFORMANCE=""
 FLY=""
 DATABASE=""
@@ -130,6 +134,10 @@ while [ $# -gt 0 ]; do
         --no-simulator) SIMULATOR_OPTION=false ;;
         --watchos) WATCHOS=true ;;
         --no-watchos) WATCHOS=false ;;
+        --tvos) TVOS=true ;;
+        --no-tvos) TVOS=false ;;
+        --visionos) VISIONOS=true ;;
+        --no-visionos) VISIONOS=false ;;
         --performance) PERFORMANCE=true ;;
         --no-performance) PERFORMANCE=false ;;
         --fly) FLY=true ;;
@@ -232,10 +240,12 @@ if [ "$TYPE" != library ] && [ "$EXAMPLES" = true ]; then
     echo "--examples applies to the library type only" >&2
     exit 1
 fi
-if [ "$TYPE" != library ] && [ "$WATCHOS" = true ]; then
-    echo "--watchos applies to the library type only (the others build for macOS or iOS alone)" >&2
-    exit 1
-fi
+for option in "watchos:$WATCHOS" "tvos:$TVOS" "visionos:$VISIONOS"; do
+    if [ "$TYPE" != library ] && [ "${option#*:}" = true ]; then
+        echo "--${option%%:*} applies to the library type only (the others build for macOS or iOS alone)" >&2
+        exit 1
+    fi
+done
 if { [ "$TYPE" != library ] && [ "$TYPE" != server ]; } && [ "$IOS" = true ]; then
     echo "--ios applies to the library and server types only (the app type is an iOS app already)" >&2
     exit 1
@@ -334,13 +344,17 @@ else
     IOS="$(ask_unset "$IOS" "An iOS app (and iOS modules tested in the simulator)?")"
     ask_simulator
     WATCHOS="$(ask_unset "$WATCHOS" "Tests in the watchOS simulator, and a build for watchOS devices?")"
+    TVOS="$(ask_unset "$TVOS" "Tests in the tvOS simulator, and a build for tvOS devices?")"
+    VISIONOS="$(ask_unset "$VISIONOS" "Tests in the visionOS simulator, and a build for visionOS devices?")"
     ask_performance
 fi
 # Only the library and server types take --simulator and --performance; elsewhere the type decides.
 [ -n "$SIMULATOR_OPTION" ] || SIMULATOR_OPTION=false
 [ -n "$PERFORMANCE" ] || PERFORMANCE=false
-# Only the library type takes --watchos.
+# Only the library type takes --watchos, --tvos and --visionos.
 [ -n "$WATCHOS" ] || WATCHOS=false
+[ -n "$TVOS" ] || TVOS=false
+[ -n "$VISIONOS" ] || VISIONOS=false
 BENCHMARKS="$(ask_unset "$BENCHMARKS" "Benchmarks package?")"
 MUTATION="$(ask_unset "$MUTATION" "Mutation testing?")"
 FUZZ="$(ask_unset "$FUZZ" "Fuzzing with libFuzzer?")"
@@ -370,9 +384,13 @@ WASI=false
 # simulator (tools/test_host) and the simulator settings in .bazelrc.
 SIMULATOR=false
 { [ "$APP" = true ] || [ "$IOS" = true ] || [ "$SIMULATOR_OPTION" = true ]; } && SIMULATOR=true
+# What --watchos, --tvos and --visionos share: the runner rule and the device build test
+# (tools/apple_simulator), and .bazelrc's one-simulator-test-at-a-time setting.
+APPLE_SIMULATOR=false
+{ [ "$WATCHOS" = true ] || [ "$TVOS" = true ] || [ "$VISIONOS" = true ]; } && APPLE_SIMULATOR=true
 
 if [ "$RENDER_ONLY" = false ]; then
-    echo "Creating $NAME ($TYPE; benchmarks: $BENCHMARKS, mutation: $MUTATION, fuzz: $FUZZ, differential: $DIFFERENTIAL, wasm: $WASM, explore: $EXPLORE, views: $VIEWS, examples: $EXAMPLES, ios: $IOS, simulator: $SIMULATOR_OPTION, watchos: $WATCHOS, performance: $PERFORMANCE, fly: $FLY, database: $DATABASE, ci: $CI, trunk: $TRUNK) at $DEST"
+    echo "Creating $NAME ($TYPE; benchmarks: $BENCHMARKS, mutation: $MUTATION, fuzz: $FUZZ, differential: $DIFFERENTIAL, wasm: $WASM, explore: $EXPLORE, views: $VIEWS, examples: $EXAMPLES, ios: $IOS, simulator: $SIMULATOR_OPTION, watchos: $WATCHOS, tvos: $TVOS, visionos: $VISIONOS, performance: $PERFORMANCE, fly: $FLY, database: $DATABASE, ci: $CI, trunk: $TRUNK) at $DEST"
 fi
 
 mkdir -p "$DEST"
@@ -436,8 +454,11 @@ fi
 if [ "$IOS" = true ]; then
     copy_template templates/ios --exclude '.DS_Store'
 fi
-if [ "$WATCHOS" = true ]; then
-    copy_template templates/watchos --exclude '.DS_Store'
+[ "$WATCHOS" = true ] && copy_template templates/watchos --exclude '.DS_Store'
+[ "$TVOS" = true ] && copy_template templates/tvos --exclude '.DS_Store'
+[ "$VISIONOS" = true ] && copy_template templates/visionos --exclude '.DS_Store'
+if [ "$APPLE_SIMULATOR" = true ]; then
+    copy_template templates/apple_simulator --exclude '.DS_Store'
 fi
 if [ "$VIEWS" = true ]; then
     copy_template templates/views --exclude '.DS_Store'
@@ -497,7 +518,7 @@ done
 #                                                       it stops the render, naming file and line
 #
 # <comment> is #, // or <!--. Blocks nest; a line is kept when every enclosing block is.
-python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "fly=$FLY" \
+python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "tvos=$TVOS" "visionos=$VISIONOS" "apple_simulator=$APPLE_SIMULATOR" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "fly=$FLY" \
     "database=$DATABASE" "litestream=$LITESTREAM" "ci=$CI" "trunk=$TRUNK" "template=false" <<'PY'
 import pathlib, re, sys
 
@@ -591,14 +612,14 @@ if COMMIT="$(git -C "$TEMPLATE" rev-parse --verify HEAD 2>/dev/null)"; then
         MODIFIED=true
         echo "Note: the template has uncommitted changes, so the stamp in .template.json is approximate." >&2
     fi
-    python3 - "$DEST/.template.json" "$COMMIT" "$NAME" "$TYPE" "$BENCHMARKS" "$MUTATION" "$FUZZ" "$DIFFERENTIAL" "$WASM" "$EXPLORE" "$VIEWS" "$EXAMPLES" "$IOS" "$SIMULATOR_OPTION" "$WATCHOS" "$PERFORMANCE" "$FLY" "$DATABASE" "$CI" "$TRUNK" "$MODIFIED" <<'PY'
+    python3 - "$DEST/.template.json" "$COMMIT" "$NAME" "$TYPE" "$BENCHMARKS" "$MUTATION" "$FUZZ" "$DIFFERENTIAL" "$WASM" "$EXPLORE" "$VIEWS" "$EXAMPLES" "$IOS" "$SIMULATOR_OPTION" "$WATCHOS" "$TVOS" "$VISIONOS" "$PERFORMANCE" "$FLY" "$DATABASE" "$CI" "$TRUNK" "$MODIFIED" <<'PY'
 import json, sys
 
-path, commit, name, kind, benchmarks, mutation, fuzz, differential, wasm, explore, views, examples, ios, simulator, watchos, performance, fly, database, ci, trunk, modified = sys.argv[1:]
+path, commit, name, kind, benchmarks, mutation, fuzz, differential, wasm, explore, views, examples, ios, simulator, watchos, tvos, visionos, performance, fly, database, ci, trunk, modified = sys.argv[1:]
 stamp = {"commit": commit, "name": name, "type": kind, "benchmarks": benchmarks == "true",
          "mutation": mutation == "true", "fuzz": fuzz == "true",
          "differential": differential == "true", "wasm": wasm == "true",
-         "explore": explore == "true", "views": views == "true", "examples": examples == "true", "ios": ios == "true", "simulator": simulator == "true", "watchos": watchos == "true", "performance": performance == "true", "fly": fly == "true", "database": database == "true",
+         "explore": explore == "true", "views": views == "true", "examples": examples == "true", "ios": ios == "true", "simulator": simulator == "true", "watchos": watchos == "true", "tvos": tvos == "true", "visionos": visionos == "true", "performance": performance == "true", "fly": fly == "true", "database": database == "true",
          "ci": ci == "true", "trunk": trunk == "true"}
 if modified == "true":
     stamp["modified"] = True
@@ -660,10 +681,11 @@ if [ "$SIMULATOR_OPTION" = true ] && [ "$IOS" = false ]; then
     next "Tests in the iOS simulator: list a test target in SIMULATOR_TESTS (scripts/modules.py), then"
     echo "     \`just modules\`; \`just test\` runs it inside tools/test_host on a Mac."
 fi
-if [ "$WATCHOS" = true ]; then
-    next "Tests in the watchOS simulator: WATCH_SIMULATOR_TESTS (scripts/modules.py) lists GreetingsTests;"
-    echo "     list your own test targets there, then \`just modules\`. \`just test\` runs each in the watchOS"
-    echo "     simulator and builds it for watchOS devices, on a Mac with Xcode's watchOS runtime installed."
+if [ "$APPLE_SIMULATOR" = true ]; then
+    next "Tests in the watchOS, tvOS or visionOS simulator: WATCH_SIMULATOR_TESTS, TVOS_SIMULATOR_TESTS and"
+    echo "     VISIONOS_SIMULATOR_TESTS (scripts/modules.py) list GreetingsTests for each option given; list"
+    echo "     your own test targets there, then \`just modules\`. \`just test\` runs each in the simulator and"
+    echo "     builds it for devices, on a Mac with the runtime of Xcode's SDK for each platform installed."
 fi
 next "git add -A && git commit -m \"[main] - $NAME from the project template\""
 if [ "$MCP" = true ]; then

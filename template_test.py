@@ -833,6 +833,8 @@ class TemplateCommandTests(unittest.TestCase):
         for path in sorted(wanted):
             self.assertEqual(actual[path], wanted[path], path)
         self.assertIn("tools/watchos/BUILD.bazel", actual)
+        self.assertIn("tools/apple_simulator/test_runner.bzl", actual)
+        self.assertNotIn("tools/tvos/BUILD.bazel", actual)
         self.assertNotIn("tools/test_host/BUILD.bazel", actual)
         self.assertIn(b"--local_resources=simulator=1", actual[".bazelrc"])
         self.assertIn(b'WATCH_SIMULATOR_TESTS = ["GreetingsTests"]', actual["scripts/modules.py"])
@@ -857,7 +859,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         build = (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
         simulator = build.split("watchos_unit_test(\n")[1].split("\n)\n")[0]
-        device = build.split("watchos_device_build_test(\n")[1].split("\n)\n")[0]
+        device = build.split("apple_device_build_test(\n")[1].split("\n)\n")[0]
         self.assertIn('load("@rules_apple//apple:watchos.bzl", "watchos_unit_test")', build)
         self.assertIn('name = "GreetingsTestsWatchSimulator",', simulator)
         self.assertIn('runner = "//tools/watchos:runner",', simulator)
@@ -866,10 +868,100 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn('deps = [":GreetingsTestsWatchLibrary"],', simulator)
         # The device build builds the bundle, which links, rather than the library, which compiles.
         self.assertIn('targets = [":GreetingsTestsWatchSimulator"],', device)
+        self.assertIn('platform = "watchos",', device)
         self.assertIn('"@platforms//os:macos": [],', device)
         self.assertIn('name = "GreetingsTestsSimulator",', build.split("ios_unit_test(\n")[1])
         self.assertEqual(table["simulator_labels"]("GreetingsTests"),
                          ["//Tests/GreetingsTests:GreetingsTestsSimulator", "//Tests/GreetingsTests:GreetingsTestsWatchSimulator"])
+
+    def test_tvos_and_visionos_simulator_test_targets_get_their_own_simulator_tests_and_device_builds(self):
+        directory = self.render(self.scratch / "tvos-visionos-library", "--library", "--tvos", "--visionos")
+        modules = directory / "scripts" / "modules.py"
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+        table = runpy.run_path(str(modules))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((directory / "tools" / "apple_simulator" / "test_runner.bzl").is_file())
+        self.assertFalse((directory / "tools" / "watchos").exists())
+        self.assertIn("--local_resources=simulator=1", (directory / ".bazelrc").read_text())
+        build = (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
+        self.assertNotIn("watchos_unit_test", build)
+        cases = [
+            ("tvos", "TV", "18.0"),
+            ("visionos", "Vision", "2.0"),
+        ]
+        for platform, stem, minimum in cases:
+            simulator = build.split(f"{platform}_unit_test(\n")[1].split("\n)\n")[0]
+            device = [block for block in build.split("apple_device_build_test(\n")[1:]
+                      if f'platform = "{platform}",' in block][0].split("\n)\n")[0]
+            self.assertIn(f'load("@rules_apple//apple:{platform}.bzl", "{platform}_unit_test")', build)
+            self.assertIn(f'name = "GreetingsTests{stem}Simulator",', simulator)
+            self.assertIn(f'runner = "//tools/{platform}:runner",', simulator)
+            self.assertIn(f'minimum_os_version = "{minimum}",', simulator)
+            self.assertIn(f'deps = [":GreetingsTests{stem}Library"],', simulator)
+            self.assertIn(f'targets = [":GreetingsTests{stem}Simulator"],', device)
+        self.assertEqual(table["simulator_labels"]("GreetingsTests"),
+                         ["//Tests/GreetingsTests:GreetingsTestsTVSimulator", "//Tests/GreetingsTests:GreetingsTestsVisionSimulator"])
+        for platform, device_type in [("tvos", "Apple TV 4K (3rd generation)"), ("visionos", "Apple Vision Pro")]:
+            runner = (directory / "tools" / platform / "BUILD.bazel").read_text()
+            self.assertIn(f'platform = "{platform}",', runner)
+            self.assertIn(f'device_type = "{device_type}",', runner)
+
+    def test_add_tvos_to_a_watchos_library_keeps_the_shared_runner_and_adds_its_own(self):
+        project = self.project("add-tvos", {"watchos": True}, "--library", "--watchos")
+        self.own_edits(project)
+        expected = self.render(self.scratch / "expected-tvos", "--library", "--watchos", "--tvos")
+        agents = expected / "AGENTS.md"
+        agents.write_text(agents.read_text().replace(PLACEHOLDER, DESCRIPTION))
+        (expected / "Sources" / "Greetings" / "Farewell.swift").write_text("public let farewell = \"Goodbye\"\n")
+
+        result = self.template_py("add", str(project), "--tvos")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        actual, wanted = tree(project), tree(expected)
+        self.assertEqual(sorted(actual), sorted(wanted))
+        for path in sorted(wanted):
+            self.assertEqual(actual[path], wanted[path], path)
+        self.assertIn(b'TVOS_SIMULATOR_TESTS = ["GreetingsTests"]', actual["scripts/modules.py"])
+        self.assertIn(b'WATCH_SIMULATOR_TESTS = ["GreetingsTests"]', actual["scripts/modules.py"])
+        self.assertEqual(actual[".bazelrc"].count(b"--local_resources=simulator=1"), 1)
+        stamp = json.loads((project / ".template.json").read_text())
+        self.assertTrue(stamp["tvos"])
+        self.assertFalse(stamp.get("visionos", False))
+
+    def test_add_tvos_and_visionos_refuse_a_type_they_dont_apply_to(self):
+        project = self.project("add-tvos-server", {"type": "server"}, "--server")
+
+        for option in ("--tvos", "--visionos"):
+            result = self.template_py("add", str(project), option)
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f"{option} doesn't apply to the server type", result.stderr)
+
+    def test_check_refuses_tvos_and_visionos_simulator_tests_without_their_tools_or_out_of_step_with_platforms(self):
+        directory = self.render(self.scratch / "no-tvos", "--library")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        cases = []
+        for table, platform, minimum, wrong in [("TVOS_SIMULATOR_TESTS", "tvos", 'TVOS_MINIMUM = "18.0"', 'TVOS_MINIMUM = "17.0"'),
+                                                ("VISIONOS_SIMULATOR_TESTS", "visionos", 'VISIONOS_MINIMUM = "2.0"', 'VISIONOS_MINIMUM = "1.0"')]:
+            listed = original.replace(f"{table} = []", f'{table} = ["GreetingsTests"]', 1)
+            cases += [
+                (listed, f"needs tools/{platform}", f"./template.py add <project> --{platform}"),
+                (listed.replace(minimum, wrong, 1), "keep the two in step", minimum.split(" ")[0]),
+                (original.replace(f"{table} = []", f'{table} = ["NoSuchTests"]', 1),
+                 f"{table} names unknown test target NoSuchTests", "NoSuchTests"),
+            ]
+        for text, expected_message, expected_hint in cases:
+            self.assertNotEqual(text, original)
+            modules.write_text(text)
+
+            result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(expected_message, result.stderr)
+            self.assertIn(expected_hint, result.stderr)
 
     def test_check_refuses_watch_simulator_tests_without_tools_watchos_or_out_of_step_with_platforms(self):
         directory = self.render(self.scratch / "no-watchos", "--library")
@@ -892,41 +984,46 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertIn(expected_message, result.stderr)
             self.assertIn(expected_hint, result.stderr)
 
-    def test_mutate_passes_the_mutant_into_the_watch_simulator_test(self):
-        directory = self.render(self.scratch / "mutate-watchos", "--library", "--watchos", "--mutation")
-        git("init", "-q", "-b", "main", cwd=directory)
-        git("add", "-A", cwd=directory)
-        work = self.scratch / "mutate-watchos-work"
-        script = (
-            "import runpy, sys\n"
-            "sys.argv = ['scripts/mutate.py', 'Greetings']\n"
-            "mutate = runpy.run_path('scripts/mutate.py', run_name='mutate')\n"
-            "print(mutate['TABLE']['simulator_labels']('GreetingsTests'))\n"
-            "mutate['sync_bazel_workspace'](['Greetings'], ['GreetingsTests'])\n"
-            "print(mutate['BAZEL_WORK'])\n"
-        )
+    def test_mutate_passes_the_mutant_into_the_watch_and_tvos_simulator_tests(self):
+        for platform, stem in [("watchos", "Watch"), ("tvos", "TV")]:
+            directory = self.render(self.scratch / f"mutate-{platform}", "--library", f"--{platform}", "--mutation")
+            git("init", "-q", "-b", "main", cwd=directory)
+            git("add", "-A", cwd=directory)
+            work = self.scratch / f"mutate-{platform}-work"
+            script = (
+                "import runpy, sys\n"
+                "sys.argv = ['scripts/mutate.py', 'Greetings']\n"
+                "mutate = runpy.run_path('scripts/mutate.py', run_name='mutate')\n"
+                "print(mutate['TABLE']['simulator_labels']('GreetingsTests'))\n"
+                "mutate['sync_bazel_workspace'](['Greetings'], ['GreetingsTests'])\n"
+                "print(mutate['BAZEL_WORK'])\n"
+            )
 
-        result = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True,
-                                env={**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work)})
+            result = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True,
+                                    env={**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work)})
 
-        self.assertEqual(result.returncode, 0, result.stderr)
-        labels, bazel_work = result.stdout.splitlines()
-        self.assertEqual(labels, "['//Tests/GreetingsTests:GreetingsTestsWatchSimulator']")
-        build = (pathlib.Path(bazel_work) / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
-        simulator = build.split("watchos_unit_test(\n")[1].split("\n)\n")[0]
-        self.assertIn(f'env_inherit = ["{NAME.upper()}_MUTANT"],', simulator)
-        self.assertNotIn("_MUTANT", (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text())
+            self.assertEqual(result.returncode, 0, result.stderr)
+            labels, bazel_work = result.stdout.splitlines()
+            self.assertEqual(labels, f"['//Tests/GreetingsTests:GreetingsTests{stem}Simulator']")
+            build = (pathlib.Path(bazel_work) / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
+            simulator = build.split(f"{platform}_unit_test(\n")[1].split("\n)\n")[0]
+            self.assertIn(f'env_inherit = ["{NAME.upper()}_MUTANT"],', simulator)
+            self.assertNotIn("_MUTANT", (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text())
 
-    def watch_runner(self, directory, device_type, runtimes, spawn_log, spawn_status=0):
-        """The watchOS runner's script with its placeholders filled, and a stand-in `xcrun` on PATH that
+    def watch_runner(self, directory, device_type, runtimes, spawn_log, spawn_status=0, platform=("watchos", "watchOS", "watchOS", "WatchSimulator")):
+        """The shared simulator runner's script with `platform`'s placeholders filled (watchOS's unless
+        given: the platform, its name, its runtime prefix, its simulator directory), and a stand-in `xcrun` on PATH that
         records each call in `calls` and plays a simulator: `runtimes` is what `simctl list runtimes`
         prints, and `simctl spawn` prints `spawn_log` and exits `spawn_status`."""
-        rendered = self.render(directory, "--library", "--watchos")
-        template = (rendered / "tools" / "watchos" / "test_runner.template.sh").read_text()
+        bazel_name, name, runtime_prefix, simulator_directory = platform
+        rendered = self.render(directory, "--library", f"--{bazel_name}")
+        template = (rendered / "tools" / "apple_simulator" / "test_runner.template.sh").read_text()
         bundle = directory / "Demo.xctest"
         bundle.mkdir()
         script = directory / "runner.sh"
         script.write_text(template.replace("%(device_type)s", device_type).replace("%(os_version)s", "27.2")
+                          .replace("%(platform)s", bazel_name).replace("%(platform_name)s", name)
+                          .replace("%(runtime_prefix)s", runtime_prefix).replace("%(simulator_directory)s", simulator_directory)
                           .replace("%(test_bundle_path)s", str(bundle)).replace("%(test_env)s", "")
                           .replace("%(test_env_inherit)s", "()"))
         bin_directory = directory / "bin"
@@ -948,7 +1045,7 @@ class TemplateCommandTests(unittest.TestCase):
             "esac\n")
         xcrun.chmod(0o755)
         (directory / "status").write_text(str(spawn_status))
-        self.addCleanup(lambda: pathlib.Path(f"/tmp/bazel-watchos-test-{re.sub('[^A-Za-z0-9]', '-', device_type)}-27.2.lock").unlink(missing_ok=True))
+        self.addCleanup(lambda: pathlib.Path(f"/tmp/bazel-{bazel_name}-test-{re.sub('[^A-Za-z0-9]', '-', device_type)}-27.2.lock").unlink(missing_ok=True))
         environment = {**os.environ, "PATH": f"{bin_directory}:{os.environ['PATH']}", "TEST_TMPDIR": str(directory),
                        "DEVELOPER_DIR": str(directory / "Developer")}
         return script, environment
@@ -998,6 +1095,38 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("the watchOS 27.2 simulator runtime", result.stderr)
         self.assertIn("xcodebuild -downloadPlatform watchOS", result.stderr)
         self.assertFalse(any(call.startswith("simctl create") for call in (directory / "calls").read_text().splitlines()))
+
+    def test_the_runner_uses_visionos_own_runtime_name_and_simulator_platform(self):
+        directory = self.scratch / "vision-runner"
+        device_type = f"Vision Shared {os.getpid()}"
+        script, environment = self.watch_runner(
+            directory, device_type, "visionOS 27.2 (27.2) - com.apple.CoreSimulator.SimRuntime.xrOS-27-2",
+            "✔ Test run with 3 tests in 1 suite passed after 0.002 seconds.\n",
+            platform=("visionos", "visionOS", "xrOS", "XRSimulator"))
+
+        result = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=environment)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = (directory / "calls").read_text().splitlines()
+        self.assertIn(f"simctl create bazel-visionos-test-{device_type.replace(' ', '-')}-27.2 {device_type} "
+                      "com.apple.CoreSimulator.SimRuntime.xrOS-27-2", calls)
+        self.assertIn("simctl list devices visionOS 27.2", calls)
+        spawn = [call for call in calls if call.startswith("simctl spawn")][0]
+        self.assertIn(str(directory / "Developer" / "Platforms" / "XRSimulator.platform" / "Developer" / "Library"
+                          / "Xcode" / "Agents" / "xctest"), spawn)
+
+    def test_the_tvos_runner_says_how_to_install_a_missing_runtime(self):
+        directory = self.scratch / "tv-runner-no-runtime"
+        script, environment = self.watch_runner(
+            directory, f"TV Missing {os.getpid()}", "watchOS 27.2 (27.2) - com.apple.CoreSimulator.SimRuntime.watchOS-27-2",
+            "✔ Test run with 3 tests in 1 suite passed after 0.002 seconds.\n",
+            platform=("tvos", "tvOS", "tvOS", "AppleTVSimulator"))
+
+        result = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=environment)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("the tvOS 27.2 simulator runtime", result.stderr)
+        self.assertIn("xcodebuild -downloadPlatform tvOS", result.stderr)
 
     def test_check_refuses_a_simulator_only_test_target_in_performance_tests(self):
         directory = self.render(self.scratch / "simulator-only-performance", "--library", "--ios")

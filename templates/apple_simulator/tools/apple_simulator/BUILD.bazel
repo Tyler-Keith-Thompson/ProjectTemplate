@@ -1,0 +1,6 @@
+# What the watchOS, tvOS and visionOS simulator tests share (WATCH_SIMULATOR_TESTS,
+# TVOS_SIMULATOR_TESTS and VISIONOS_SIMULATOR_TESTS in scripts/modules.py): the runner rule
+# (test_runner.bzl), whose instances are tools/watchos, tools/tvos and tools/visionos, and the rule
+# that builds the tests for devices (device_build_test.bzl).
+
+exports_files(["test_runner.template.sh"])
