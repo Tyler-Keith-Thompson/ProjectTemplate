@@ -43,6 +43,7 @@ app's tests need a Mac, and the workflows run on Linux.
 | `--examples` | Example apps in a package of their own (library) |
 | `--ios` | An iOS app beside a library or server |
 | `--simulator` | Tests in the iOS simulator without an app (library, server; `--ios` brings it too) |
+| `--watchos` | Tests in the watchOS simulator, and a build of them for watchOS devices (library) |
 | `--performance` | The high-performance error convention: plain spellings trap, `checked:` spellings throw (library, server; see below) |
 | `--fly`, `--database` | Fly.io deployment; a SQLite database, replicated with Litestream when both are on (server) |
 | `--no-ci` | No GitHub Actions |

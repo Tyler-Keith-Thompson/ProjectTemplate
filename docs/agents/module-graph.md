@@ -24,6 +24,22 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   From the project template's checkout, `./template.py add <project> --simulator` brings them <!-- !simulator:line --><!-- !embedded:line --><!-- !mcp:line -->
   without an app. <!-- !simulator:line --><!-- !embedded:line --><!-- !mcp:line -->
   `just mutate` runs a spec's simulator targets through Bazel (`scripts/mutate.py`). <!-- mutation:line -->
+<!-- library:begin -->
+- Run a test target in the watchOS simulator as well (the tests of a module that holds code under
+  `#if os(watchOS)`): its name in `WATCH_SIMULATOR_TESTS`, then `just modules`. It keeps its other
+  runners and gains `//Tests/<Target>:<Target>WatchSimulator`, a hostless `watchos_unit_test` that
+  `tools/watchos`'s runner runs in the watchOS simulator, and `<Target>WatchDevice`, which builds and
+  links that bundle for watchOS devices (`arm64_32`, a 32-bit `Int`). `just test` runs both on a Mac;
+  Linux skips them. The simulator runs on the runtime of Xcode's watchOS SDK and is shared by every
+  Bazel server on the Mac, so the runner never shuts it down; a missing runtime fails with how to
+  install it. Its exit tests sit under `#if !os(iOS) && !os(watchOS)`, as neither has them. A target
+  that depends on an iOS module, a Bazel label or a compiler plugin can't be listed. Keep
+  `WATCHOS_MINIMUM` in step with `PLATFORMS`' `.watchOS`. A target in `PERFORMANCE_TESTS` too takes
+  only its debug tests into the simulator.
+  It needs `tools/watchos`, which the `--watchos` option ships (`just modules` refuses the table <!-- !watchos:line -->
+  without it): from the project template's checkout, `./template.py add <project> --watchos`. <!-- !watchos:line -->
+  `just mutate` runs a spec's watch simulator targets through Bazel too. <!-- mutation:line -->
+<!-- library:end -->
 - Add an iOS module (a screen of the iOS app): a row in `MODULES` and its name in `IOS_MODULES`, <!-- ios:line -->
   then `just modules`. Bazel builds it for the simulator alone; Package.swift, the umbrella and the <!-- ios:line -->
   docs leave it out (`tools/ios.bzl`, generated), and a module that depends on it must be iOS too. <!-- ios:line -->

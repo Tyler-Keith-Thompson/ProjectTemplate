@@ -20,14 +20,14 @@
       renders the throwing error convention, and how to keep trap and `checked:` spellings.
 
   ./template.py stamp PROJECT [--type library|server|embedded|mcp|app] [--benchmarks] [--mutation] [--fuzz]
-                              [--differential] [--wasm] [--explore] [--views] [--examples] [--ios] [--simulator] [--performance]
+                              [--differential] [--wasm] [--explore] [--views] [--examples] [--ios] [--simulator] [--watchos] [--performance]
                               [--fly] [--database] [--no-ci]
                               [--trunk] [--name NAME] [--commit REVISION]
       Record that PROJECT matches the template at REVISION (default HEAD) with these options, for a
       project made before bootstrap.sh wrote stamps. Later updates merge only what changed after it.
 
   ./template.py add PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--wasm] [--explore]
-                            [--views] [--examples] [--ios] [--simulator] [--performance] [--fly] [--database] [--ci] [--trunk]
+                            [--views] [--examples] [--ios] [--simulator] [--watchos] [--performance] [--fly] [--database] [--ci] [--trunk]
       Turn options on in a project made without them. The template is rendered at the stamped commit
       with the stamp's options and again with the new ones added, and every file that differs is
       merged three ways into the project, as `update` does; the stamp then records the options. It
@@ -36,7 +36,7 @@
       uncommitted changes.
 
   ./template.py remove PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--wasm] [--explore]
-                               [--views] [--examples] [--ios] [--simulator] [--performance] [--fly] [--database] [--ci]
+                               [--views] [--examples] [--ios] [--simulator] [--watchos] [--performance] [--fly] [--database] [--ci]
                                [--trunk]
       Turn options off, the mirror of `add`. The template is rendered at the stamped commit with the
       stamp's options and again with these turned off, and every file that differs is merged three
@@ -97,7 +97,7 @@ def write_stamp(project, stamp):
     (project / STAMP).write_text(json.dumps(stamp, indent=2) + "\n")
 
 
-FEATURES = ("benchmarks", "mutation", "fuzz", "differential", "wasm", "explore", "views", "examples", "ios", "simulator", "performance", "fly", "database", "ci", "trunk")
+FEATURES = ("benchmarks", "mutation", "fuzz", "differential", "wasm", "explore", "views", "examples", "ios", "simulator", "watchos", "performance", "fly", "database", "ci", "trunk")
 # Options on unless the stamp says otherwise: a stamp from before the option had it.
 ON_BY_DEFAULT = ("ci",)
 
@@ -145,6 +145,7 @@ SIGNATURES = {
     "examples": "Examples/Package.swift",
     "ios": "Apps/{name}/BUILD.bazel",
     "simulator": "tools/test_host/BUILD.bazel",
+    "watchos": "tools/watchos/BUILD.bazel",
     "fly": "fly.toml",
     "database": "Sources/App/Database",
     "ci": ".github/workflows/CI.yml",
@@ -518,6 +519,7 @@ def print_report(report, regenerate, swift_note=None):
 
 # Options that apply to some types only: the types each applies to.
 TYPE_ONLY = {"wasm": ("library", "embedded"), "explore": ("library",), "views": ("library",), "examples": ("library",), "ios": ("library", "server"), "simulator": ("library", "server"),
+             "watchos": ("library",),
              # Firmware, MCP servers and apps throw rather than trap.
              "performance": ("library", "server"), "fly": ("server",), "database": ("server",),
              # The workflows run in Linux containers; an iOS app's tests need a Mac.
@@ -672,6 +674,7 @@ def stamp_command(arguments):
         "examples": arguments.examples,
         "ios": arguments.ios,
         "simulator": arguments.simulator,
+        "watchos": arguments.watchos,
         "performance": arguments.performance,
         "fly": arguments.fly,
         "database": arguments.database,

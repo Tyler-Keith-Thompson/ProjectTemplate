@@ -15,6 +15,7 @@ import json
 import os
 import pathlib
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -815,6 +816,188 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn('name = "GreetingsPerformanceTests",', speed)
         self.assertNotIn("ios_unit_test(", speed)
         self.assertNotIn("Simulator", speed)
+
+    def test_add_watchos_to_a_library_gives_a_fresh_render_with_it_plus_the_project_edits(self):
+        project = self.project("add-watchos", {}, "--library")
+        self.own_edits(project)
+        expected = self.render(self.scratch / "expected-watchos", "--library", "--watchos")
+        agents = expected / "AGENTS.md"
+        agents.write_text(agents.read_text().replace(PLACEHOLDER, DESCRIPTION))
+        (expected / "Sources" / "Greetings" / "Farewell.swift").write_text("public let farewell = \"Goodbye\"\n")
+
+        result = self.template_py("add", str(project), "--watchos")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        actual, wanted = tree(project), tree(expected)
+        self.assertEqual(sorted(actual), sorted(wanted))
+        for path in sorted(wanted):
+            self.assertEqual(actual[path], wanted[path], path)
+        self.assertIn("tools/watchos/BUILD.bazel", actual)
+        self.assertNotIn("tools/test_host/BUILD.bazel", actual)
+        self.assertIn(b"--local_resources=simulator=1", actual[".bazelrc"])
+        self.assertIn(b'WATCH_SIMULATOR_TESTS = ["GreetingsTests"]', actual["scripts/modules.py"])
+        self.assertTrue(json.loads((project / ".template.json").read_text())["watchos"])
+
+    def test_add_watchos_refuses_a_type_it_doesnt_apply_to(self):
+        project = self.project("add-watchos-server", {"type": "server"}, "--server")
+
+        result = self.template_py("add", str(project), "--watchos")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--watchos doesn't apply to the server type", result.stderr)
+
+    def test_a_watch_simulator_test_target_gets_a_watch_simulator_test_and_a_linked_device_build(self):
+        directory = self.render(self.scratch / "watchos-library", "--library", "--watchos", "--simulator")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text().replace("SIMULATOR_TESTS = []", 'SIMULATOR_TESTS = ["GreetingsTests"]', 1))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+        table = runpy.run_path(str(modules))
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
+        simulator = build.split("watchos_unit_test(\n")[1].split("\n)\n")[0]
+        device = build.split("watchos_device_build_test(\n")[1].split("\n)\n")[0]
+        self.assertIn('load("@rules_apple//apple:watchos.bzl", "watchos_unit_test")', build)
+        self.assertIn('name = "GreetingsTestsWatchSimulator",', simulator)
+        self.assertIn('runner = "//tools/watchos:runner",', simulator)
+        self.assertIn('minimum_os_version = "11.0",', simulator)
+        self.assertIn('"resources:simulator:1",', simulator)
+        self.assertIn('deps = [":GreetingsTestsWatchLibrary"],', simulator)
+        # The device build builds the bundle, which links, rather than the library, which compiles.
+        self.assertIn('targets = [":GreetingsTestsWatchSimulator"],', device)
+        self.assertIn('"@platforms//os:macos": [],', device)
+        self.assertIn('name = "GreetingsTestsSimulator",', build.split("ios_unit_test(\n")[1])
+        self.assertEqual(table["simulator_labels"]("GreetingsTests"),
+                         ["//Tests/GreetingsTests:GreetingsTestsSimulator", "//Tests/GreetingsTests:GreetingsTestsWatchSimulator"])
+
+    def test_check_refuses_watch_simulator_tests_without_tools_watchos_or_out_of_step_with_platforms(self):
+        directory = self.render(self.scratch / "no-watchos", "--library")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        listed = original.replace("WATCH_SIMULATOR_TESTS = []", 'WATCH_SIMULATOR_TESTS = ["GreetingsTests"]', 1)
+        cases = [
+            (listed, "needs tools/watchos", "./template.py add <project> --watchos"),
+            (listed.replace('WATCHOS_MINIMUM = "11.0"', 'WATCHOS_MINIMUM = "10.0"', 1), "keep the two in step", "WATCHOS_MINIMUM"),
+            (original.replace("WATCH_SIMULATOR_TESTS = []", 'WATCH_SIMULATOR_TESTS = ["NoSuchTests"]', 1),
+             "WATCH_SIMULATOR_TESTS names unknown test target NoSuchTests", "NoSuchTests"),
+        ]
+        for text, expected_message, expected_hint in cases:
+            self.assertNotEqual(text, original)
+            modules.write_text(text)
+
+            result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(expected_message, result.stderr)
+            self.assertIn(expected_hint, result.stderr)
+
+    def test_mutate_passes_the_mutant_into_the_watch_simulator_test(self):
+        directory = self.render(self.scratch / "mutate-watchos", "--library", "--watchos", "--mutation")
+        git("init", "-q", "-b", "main", cwd=directory)
+        git("add", "-A", cwd=directory)
+        work = self.scratch / "mutate-watchos-work"
+        script = (
+            "import runpy, sys\n"
+            "sys.argv = ['scripts/mutate.py', 'Greetings']\n"
+            "mutate = runpy.run_path('scripts/mutate.py', run_name='mutate')\n"
+            "print(mutate['TABLE']['simulator_labels']('GreetingsTests'))\n"
+            "mutate['sync_bazel_workspace'](['Greetings'], ['GreetingsTests'])\n"
+            "print(mutate['BAZEL_WORK'])\n"
+        )
+
+        result = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True,
+                                env={**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work)})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        labels, bazel_work = result.stdout.splitlines()
+        self.assertEqual(labels, "['//Tests/GreetingsTests:GreetingsTestsWatchSimulator']")
+        build = (pathlib.Path(bazel_work) / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
+        simulator = build.split("watchos_unit_test(\n")[1].split("\n)\n")[0]
+        self.assertIn(f'env_inherit = ["{NAME.upper()}_MUTANT"],', simulator)
+        self.assertNotIn("_MUTANT", (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text())
+
+    def watch_runner(self, directory, device_type, runtimes, spawn_log, spawn_status=0):
+        """The watchOS runner's script with its placeholders filled, and a stand-in `xcrun` on PATH that
+        records each call in `calls` and plays a simulator: `runtimes` is what `simctl list runtimes`
+        prints, and `simctl spawn` prints `spawn_log` and exits `spawn_status`."""
+        rendered = self.render(directory, "--library", "--watchos")
+        template = (rendered / "tools" / "watchos" / "test_runner.template.sh").read_text()
+        bundle = directory / "Demo.xctest"
+        bundle.mkdir()
+        script = directory / "runner.sh"
+        script.write_text(template.replace("%(device_type)s", device_type).replace("%(os_version)s", "27.2")
+                          .replace("%(test_bundle_path)s", str(bundle)).replace("%(test_env)s", "")
+                          .replace("%(test_env_inherit)s", "()"))
+        bin_directory = directory / "bin"
+        bin_directory.mkdir()
+        (directory / "spawn.log").write_text(spawn_log)
+        xcrun = bin_directory / "xcrun"
+        xcrun.write_text(
+            "#!/bin/bash\n"
+            f'state="{directory}"\n'
+            'echo "$*" >> "$state/calls"\n'
+            'case "$1 $2" in\n'
+            f'  "simctl list") if [ "$3" = runtimes ]; then printf "%s\\n" {json.dumps(runtimes)}; '
+            'elif [ -f "$state/device" ]; then echo "    $(cat "$state/device")"; fi ;;\n'
+            '  "simctl create") sleep 1; udid=0A1B2C3D-0000-0000-0000-00000000000$(ls "$state" | grep -c created); '
+            'touch "$state/created.$$"; echo "$3 ($udid) (Shutdown)" > "$state/device"; echo "$udid" ;;\n'
+            '  "simctl bootstatus") ;;\n'
+            '  "simctl spawn") cat "$state/spawn.log"; exit "$(cat "$state/status")" ;;\n'
+            '  *) ;;\n'
+            "esac\n")
+        xcrun.chmod(0o755)
+        (directory / "status").write_text(str(spawn_status))
+        self.addCleanup(lambda: pathlib.Path(f"/tmp/bazel-watchos-test-{re.sub('[^A-Za-z0-9]', '-', device_type)}-27.2.lock").unlink(missing_ok=True))
+        environment = {**os.environ, "PATH": f"{bin_directory}:{os.environ['PATH']}", "TEST_TMPDIR": str(directory),
+                       "DEVELOPER_DIR": str(directory / "Developer")}
+        return script, environment
+
+    def test_the_watch_runner_fails_a_failed_swift_testing_run_that_exits_zero(self):
+        device_type = f"Watch Fails {os.getpid()}"
+        script, environment = self.watch_runner(
+            self.scratch / "watch-runner-fails", device_type, "watchOS 27.2 (27.2) - com.apple.CoreSimulator.SimRuntime.watchOS-27-2",
+            '✘ Test "fails" recorded an issue\n✘ Test run with 3 tests in 1 suite failed after 0.002 seconds with 1 issue.\n')
+
+        result = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=environment)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("error: tests failed", result.stderr)
+
+    def test_the_watch_runner_reuses_one_simulator_made_under_a_lock_and_never_shuts_it_down(self):
+        directory = self.scratch / "watch-runner-shared"
+        device_type = f"Watch Shared {os.getpid()}"
+        script, environment = self.watch_runner(
+            directory, device_type, "watchOS 27.2 (27.2) - com.apple.CoreSimulator.SimRuntime.watchOS-27-2",
+            "✔ Test run with 3 tests in 1 suite passed after 0.002 seconds.\n")
+
+        # Two at once, as two Bazel servers would run them, then a third once both are done.
+        first, second = (subprocess.Popen(["bash", str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                          text=True, env=environment) for _ in range(2))
+        outputs = [process.communicate() + (process.returncode,) for process in (first, second)]
+        third = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=environment)
+
+        for stdout, stderr, status in outputs + [(third.stdout, third.stderr, third.returncode)]:
+            self.assertEqual(status, 0, stdout + stderr)
+        calls = (directory / "calls").read_text().splitlines()
+        self.assertEqual(sum(call.startswith("simctl create") for call in calls), 1, calls)
+        self.assertIn(f"simctl create bazel-watchos-test-{device_type.replace(' ', '-')}-27.2 {device_type} "
+                      "com.apple.CoreSimulator.SimRuntime.watchOS-27-2", calls)
+        self.assertEqual(sum(call.startswith("simctl spawn") for call in calls), 3, calls)
+        self.assertFalse(any(call.startswith("simctl shutdown") for call in calls), calls)
+
+    def test_the_watch_runner_says_how_to_install_a_missing_runtime(self):
+        directory = self.scratch / "watch-runner-no-runtime"
+        script, environment = self.watch_runner(
+            directory, f"Watch Missing {os.getpid()}", "iOS 27.2 (27.2) - com.apple.CoreSimulator.SimRuntime.iOS-27-2",
+            "✔ Test run with 3 tests in 1 suite passed after 0.002 seconds.\n")
+
+        result = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=environment)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("the watchOS 27.2 simulator runtime", result.stderr)
+        self.assertIn("xcodebuild -downloadPlatform watchOS", result.stderr)
+        self.assertFalse(any(call.startswith("simctl create") for call in (directory / "calls").read_text().splitlines()))
 
     def test_check_refuses_a_simulator_only_test_target_in_performance_tests(self):
         directory = self.render(self.scratch / "simulator-only-performance", "--library", "--ios")
