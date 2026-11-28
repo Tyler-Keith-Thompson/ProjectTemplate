@@ -320,9 +320,10 @@ modules, which build on services, which hold no UI (Seams and composition, below
   `withTestContainer`. The view's `let inspection = Inspection<Self>()` and its `.onReceive` are the
   one hook production code carries for tests.
 - **Snapshot tests** pin how each state renders: light and dark, and Dynamic Type at `.xSmall` and
-  `.accessibility5`, through `assertBazelSnapshot`. A snapshot is worth only what a person reads in
-  it, so look at every recorded image before committing it. After a change to how a screen looks,
-  `just record-snapshots`, then review the changed images in `git diff`.
+  `.accessibility5`, through `assertBazelSnapshot`. Each sets every trait it renders by, the color
+  scheme included, or the image takes the simulator's own setting. A snapshot is worth only what a
+  person reads in it, so look at every recorded image before committing it. After a change to how a
+  screen looks, `just record-snapshots`, then review the changed images in `git diff`.
 - **The smoke test** (`Apps/ProjectNameSmokeTests`) is the one XCUITest, and the one use of
   XCTest: launch the app, do the main thing, see the result. Everything else is proved by view and
   snapshot tests, which are fast and deterministic. `just smoke` after a change to the app target or

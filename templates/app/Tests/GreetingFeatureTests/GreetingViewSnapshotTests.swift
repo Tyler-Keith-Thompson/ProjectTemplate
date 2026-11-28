@@ -107,7 +107,12 @@ struct GreetingViewSnapshotTests {
                 as: .image(
                     on: .iPhone13,
                     perceptualPrecision: 0.98,
-                    traits: UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+                    // The color scheme too, or the image takes the simulator's appearance, which
+                    // differs from one Mac to the next.
+                    traits: UITraitCollection { traits in
+                        traits.preferredContentSizeCategory = UIContentSizeCategory(dynamicTypeSize)
+                        traits.userInterfaceStyle = .light
+                    }
                 ),
                 named: "\(dynamicTypeSize)"
             )
