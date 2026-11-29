@@ -2016,6 +2016,19 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn('"copts": attr.string_list(', rule)
         self.assertIn('"error_count": attr.int(', rule)
 
+    def test_a_compile_failure_test_loads_its_deps_plugins_once_each_sorted_with_only_the_executable(self):
+        directory = self.render(self.scratch / "compile-failure-plugins", "--library")
+
+        rule = (directory / "tools" / "compile_failure_test.bzl").read_text()
+
+        self.assertIn("for plugin in module.swift.plugins:\n                plugins[plugin.executable.short_path] = plugin", rule)
+        self.assertIn("for path, plugin in sorted(plugins.items()):\n        files.append(plugin.executable)", rule)
+        self.assertIn('"-load-plugin-executable " + _quote(path + "#" + ",".join(plugin.module_names.to_list()))', rule)
+        for gone in ['"plugin": attr.label(', '"plugin_module_name"', "ctx.attr.plugin", "plugin_module_name ="]:
+            self.assertNotIn(gone, rule)
+        self.assertNotIn("default_runfiles", rule)
+        self.assertIn("takes\nthe plugin from its `deps`", (directory / "docs" / "agents" / "macros.md").read_text())
+
     def test_a_compile_failure_test_for_the_simulator_type_checks_against_its_sdk_and_builds_deps_for_it(self):
         directory = self.render(self.scratch / "compile-failure-simulator", "--library", "--simulator")
         rule = (directory / "tools" / "compile_failure_test.bzl").read_text()

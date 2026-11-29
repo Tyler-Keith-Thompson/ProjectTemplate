@@ -104,7 +104,7 @@ Before a change to the graph, read its how-to in `docs/agents/`:
 - `module-graph.md`: modules, test targets, executables, external packages and mocks.
 - `resources.md`: a module's resources, a test target's fixtures.
 - `generated-sources.md`: Swift sources generated at build time.
-- `macros.md`: macros and their compiler plugins.
+- `macros.md`: macros and their compiler plugins, which a compile-failure fixture loads from its deps.
 - `plugins.md`: SwiftPM command plugins.
 - `swift-version.md`: raising the Swift floor.
 
