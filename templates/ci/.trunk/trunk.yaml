@@ -8,3 +8,4 @@ merge:
     - Bazel tests
     - SwiftPM tests
     - Windows / SwiftPM tests # windows:line
+    - WASI / SwiftPM tests on WASI # wasm:line

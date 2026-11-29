@@ -92,3 +92,10 @@ jobs:
     name: Windows
     uses: ./.github/workflows/Windows.yml
 # windows:end
+# wasm:begin
+
+  # SwiftPM on wasm32-wasi under wasmtime (WASI.yml), which `just wasi-test` runs locally.
+  wasi:
+    name: WASI
+    uses: ./.github/workflows/WASI.yml
+# wasm:end

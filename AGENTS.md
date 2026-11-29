@@ -54,6 +54,7 @@ Dockerfile                       The production image, built with SwiftPM <!-- s
 LoadTests/load.js                The k6 load test that `just load` runs against the image <!-- server:line -->
 fly.toml                         The Fly.io app <!-- fly:line -->
 .github/workflows/Windows.yml    SwiftPM's tests on Windows, a job CI calls; `just windows` runs it alone <!-- windows:line -->
+.github/workflows/WASI.yml       SwiftPM's tests on wasm32-wasi, a job CI calls; `just wasi-test` runs them locally <!-- wasm:line --><!-- ci:line -->
 .trunk/trunk.yaml                The checks Trunk's merge queue waits for before it merges to main <!-- trunk:line -->
 litestream.yml                   SQLite replication to B2; scripts/docker-entrypoint.sh runs it <!-- litestream:line -->
 ```
@@ -205,7 +206,9 @@ Every shell command gets a timeout. macOS has no `timeout`; use
 watchOS's arm64_32 and wasm32 have a 32-bit `Int`; `just wasi-test` runs the suites there. Before
 changing what runs on WASI, or when a test fails only there, read `docs/agents/wasm.md`: how the
 script builds and runs, and what WASI can't do (exit tests, threads, time limits, resource lookups
-in subdirectories, packages on NIOPosix).
+in subdirectories, packages on NIOPosix). An executable runs there through `WASI_EXECUTABLES`
+(`scripts/modules.py`), which compares its output and exit status.
+CI runs the same script in `.github/workflows/WASI.yml`. <!-- ci:line -->
 <!-- wasm:end -->
 
 <!-- server:begin -->

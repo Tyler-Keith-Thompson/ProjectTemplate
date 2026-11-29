@@ -2183,6 +2183,125 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(json.loads(toolset.read_text()), expected)
         self.assertNotIn('"-Xlinker"', (directory / "scripts" / "wasi_test.py").read_text())
 
+    def test_wasm_with_ci_renders_a_wasi_job_ci_calls_that_installs_the_pinned_sdk_and_wasmtime_without_swiftly(self):
+        directory = self.render(self.scratch / "wasi-ci", "--library", "--wasm", "--explore", "--trunk")
+        modules = (directory / "scripts" / "modules.py").read_text()
+        swift = re.search(r'^SWIFT_TOOLCHAIN = "([^"]*)"$', modules, re.MULTILINE).group(1)
+        docc = (directory / ".github" / "workflows" / "docc.yml").read_text()
+        expected_sdk = re.search(r"^  WASM_SDK_URL: .*\n  WASM_SDK_SHA256: .*\n", docc, re.MULTILINE).group(0)
+
+        workflow = (directory / ".github" / "workflows" / "WASI.yml").read_text()
+        ci = (directory / ".github" / "workflows" / "CI.yml").read_text()
+
+        self.assertIn(expected_sdk, workflow)
+        self.assertIn(f"    container: swift:{swift}\n", workflow)
+        self.assertIn("  workflow_dispatch:\n  workflow_call:\n", workflow)
+        self.assertIn("  WASMTIME_VERSION: v49.0.3\n", workflow)
+        self.assertIn('echo "$WASMTIME_SHA256  /tmp/wasmtime.tar.xz" | sha256sum -c -\n', workflow)
+        self.assertIn('echo "$WASM_SDK_SHA256  /opt/wasi-tools/wasm-sdk.artifactbundle.tar.gz" | sha256sum -c -\n', workflow)
+        self.assertIn("        run: python3 -u scripts/wasi_test.py --no-swiftly\n", workflow)
+        self.assertNotIn("swiftly run", workflow)
+        self.assertIn("  wasi:\n    name: WASI\n    uses: ./.github/workflows/WASI.yml\n", ci)
+        self.assertIn("    - SwiftPM tests\n    - WASI / SwiftPM tests on WASI\n", (directory / ".trunk" / "trunk.yaml").read_text())
+        self.assertIn(".github/workflows/WASI.yml", (directory / "docs" / "agents" / "wasm.md").read_text())
+
+    def test_no_wasi_job_renders_without_wasm_or_without_ci(self):
+        without_wasm = self.render(self.scratch / "wasi-none", "--library", "--trunk")
+        without_ci = self.render(self.scratch / "wasi-no-ci", "--library", "--wasm", "--no-ci")
+
+        rendered = tree(without_wasm)
+
+        self.assertFalse((without_wasm / ".github" / "workflows" / "WASI.yml").exists())
+        for path, text in rendered.items():
+            self.assertNotIn(b"WASI.yml", text, path)
+            self.assertNotIn(b"WASI_EXECUTABLES", text, path)
+        self.assertFalse((without_ci / ".github").exists())
+        self.assertNotIn("WASI.yml", (without_ci / "docs" / "agents" / "wasm.md").read_text())
+        self.assertNotIn("WASI.yml", (without_ci / "AGENTS.md").read_text())
+        self.assertIn("WASI_EXECUTABLES = {}\n", (without_ci / "scripts" / "modules.py").read_text())
+
+    def test_wasi_executables_refuses_an_unknown_executable_and_a_row_without_stdout_and_exit(self):
+        cases = [
+            ('WASI_EXECUTABLES = {"Nope": {"stdout": "", "exit": 0}}\n', "WASI_EXECUTABLES names unknown executable Nope"),
+            ('WASI_EXECUTABLES = {"Hello": {"stdout": ""}}\n', "WASI_EXECUTABLES gives Hello ['stdout'], not exactly exit and stdout"),
+            ('WASI_EXECUTABLES = {"Hello": {"stdout": "", "exit": "0"}}\n', "WASI_EXECUTABLES gives Hello a stdout that isn't a string or an exit that isn't an integer"),
+        ]
+        directory = self.render(self.scratch / "wasi-executable-refusals", "--library", "--wasm")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text().replace("EXECUTABLES = [\n", 'EXECUTABLES = [\n    ("Hello", "Says hello.", ["Greetings"]),\n', 1)
+        found = {}
+
+        for row, _ in cases:
+            modules.write_text(original.replace("WASI_EXECUTABLES = {}\n", row))
+            found[row] = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        for row, message in cases:
+            self.assertNotEqual(found[row].returncode, 0, row)
+            self.assertIn(message, found[row].stderr, row)
+
+    def wasi_executables(self, directory, *arguments):
+        """The rendered scripts/wasi_test.py run with `--no-swiftly` and `arguments` against stand-in
+        swift and wasmtime, with WASI_EXECUTABLES expecting "hello\\n" and exit 0 from each of Good,
+        Wrong (prints "bye\\n"), Status (exits 3) and Hang (sleeps past the time limit, set to 2 s).
+        The stand-in swift writes a passing runner per test target and `<product>.wasm`, logging its
+        arguments and whether the test-group variable was set. Returns the result and the log."""
+        rendered = self.render(directory / "project", "--library", "--wasm")
+        names = ["Good", "Wrong", "Status", "Hang"]
+        modules = rendered / "scripts" / "modules.py"
+        rows = "".join(f'    ("{name}", "Stand-in.", ["Greetings"]),\n' for name in names)
+        table = ", ".join(f'"{name}": {{"stdout": "hello\\n", "exit": 0}}' for name in names)
+        modules.write_text(modules.read_text().replace("EXECUTABLES = [\n", "EXECUTABLES = [\n" + rows, 1)
+                           .replace("WASI_EXECUTABLES = {}\n", f"WASI_EXECUTABLES = {{{table}}}\n"))
+        bin_directory, log = directory / "bin", directory / "log"
+        bin_directory.mkdir(parents=True)
+        products = rendered / ".build" / "wasm" / "debug"
+        variable = f"{NAME.upper()}_WASI_TESTS"
+        (bin_directory / "swift").write_text(
+            f"#!/bin/bash\necho \"swift $* tests=${{{variable}-unset}}\" >> '{log}'\nmkdir -p '{products}'\n"
+            f"for target in ${{{variable}//,/ }}; do touch \"{products}/$target-test-runner.wasm\"; done\n"
+            f"while [ $# -gt 0 ]; do if [ \"$1\" = --product ]; then touch \"{products}/$2.wasm\"; fi; shift; done\n")
+        (bin_directory / "wasmtime").write_text(
+            "#!/bin/bash\n"
+            "for argument in \"$@\"; do case \"$argument\" in\n"
+            "  *-test-runner.wasm) echo 'Test run with 1 test passed after 0.001 seconds.'; exit 0 ;;\n"
+            "  */Good.wasm) echo hello; exit 0 ;;\n"
+            "  */Wrong.wasm) echo bye; exit 0 ;;\n"
+            "  */Status.wasm) echo hello; exit 3 ;;\n"
+            "  */Hang.wasm) exec sleep 30 ;;\n"
+            "esac; done\nexit 9\n")
+        for tool in ["swift", "wasmtime", "swiftly"]:
+            if tool == "swiftly":
+                (bin_directory / tool).write_text(f"#!/bin/bash\necho \"swiftly $*\" >> '{log}'\nexit 1\n")
+            (bin_directory / tool).chmod(0o755)
+        script = ("import runpy, sys; sys.path.insert(0, 'scripts'); import wasi_test; wasi_test.EXECUTABLE_TIMEOUT = 2; "
+                  "sys.argv = ['wasi_test.py', '--no-swiftly'] + sys.argv[1:]; sys.exit(wasi_test.main())")
+        result = subprocess.run([sys.executable, "-c", script, *arguments], cwd=rendered, capture_output=True, text=True,
+                                env={**os.environ, "PATH": f"{bin_directory}:{os.environ['PATH']}"})
+        return result, log.read_text() if log.exists() else ""
+
+    def test_wasi_test_runs_each_wasi_executable_and_fails_on_a_wrong_stdout_exit_status_or_hang(self):
+        result, log = self.wasi_executables(self.scratch / "wasi-executables")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Good: 'hello\\n', exit 0\n", result.stdout)
+        self.assertIn("Wrong FAILED: Wrong expected 'hello\\n' and exit 0, got 'bye\\n' and exit 0\n", result.stdout)
+        self.assertIn("Status FAILED: Status expected 'hello\\n' and exit 0, got 'hello\\n' and exit 3\n", result.stdout)
+        self.assertIn("Hang FAILED: Hang was still running after 2 s\n", result.stdout)
+        self.assertIn("FAILED: Hang, Status, Wrong\n", result.stdout)
+        self.assertNotIn("Good,", result.stdout.splitlines()[-1])
+        self.assertNotIn("swiftly", log)
+        for name in ["Good", "Hang", "Status", "Wrong"]:
+            self.assertIn(f"--product {name} --swift-sdk swift-6.4.3-RELEASE_wasm", log)
+            self.assertRegex(log, rf"swift build -c debug --product {name} .* tests=unset\n")
+        self.assertRegex(log, rf"swift build -c debug --build-tests .* tests=GreetingsTests,{NAME}Tests\n")
+
+    def test_wasi_test_runs_no_executable_for_a_targets_run(self):
+        result, log = self.wasi_executables(self.scratch / "wasi-executables-targets", "--targets", "GreetingsTests")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("All groups passed.\n", result.stdout)
+        self.assertNotIn("--product", log)
+
     def test_bench_simulated_rewrites_an_entry_measured_over_other_iterations_and_keeps_one_within_the_threshold(self):
         directory = self.render(self.scratch / "bench-iterations", "--library", "--benchmarks")
         spec = importlib.util.spec_from_file_location("bench_simulated_under_test", directory / "scripts" / "bench_simulated.py")

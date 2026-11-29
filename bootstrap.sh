@@ -20,7 +20,8 @@
 #   --fuzz                  libFuzzer targets in Fuzz/ and `just fuzz` (needs swiftly).
 #   --differential          Differential testing against references: `just diff` (needs uv).
 #   --wasm                  Library or embedded: test on wasm32-wasi under wasmtime (a 32-bit
-#                           `Int`), `just wasi-test`.
+#                           `Int`), `just wasi-test`; with CI, a job runs it too
+#                           (.github/workflows/WASI.yml, which CI calls).
 #   --explore               Library only: a browser explorer (Explore/, `just explore`), published
 #                           with the docs.
 #   --views                 Library only: a SwiftUI view module for macOS and iOS, with ViewInspector
@@ -531,7 +532,7 @@ remove_unless "$LIBRARY" Tests/ProjectNameTests
 remove_unless "$BENCHMARKS" tools/benchmarks.bzl scripts/bench_simulated.py docs/agents/benchmarks.md
 remove_unless "$MUTATION" scripts/mutate.py scripts/mutants
 remove_unless "$FUZZ" Fuzz scripts/fuzz.py
-remove_unless "$WASM" scripts/wasi_test.py docs/agents/wasm.md
+remove_unless "$WASM" scripts/wasi_test.py docs/agents/wasm.md .github/workflows/WASI.yml
 remove_unless "$EXPLORE" Explore
 remove_unless "$SWIFTUI" tools/lint.bzl third_party .swiftlint.yml .swiftlint-tests.yml
 remove_unless "$DIFFERENTIAL" Differential scripts/differential.py scripts/differential_greetings.py

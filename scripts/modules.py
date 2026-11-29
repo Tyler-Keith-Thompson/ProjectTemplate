@@ -366,6 +366,14 @@ TEST_TARGETS = [
 # process of the host.
 TEST_EXECUTABLES = {}
 
+# wasm:begin
+# Executables just wasi-test runs under wasmtime after the test targets, by name from EXECUTABLES:
+# {"<Executable>": {"stdout": "<what it prints>", "exit": <its exit status>}}. WASI's test runners
+# can't start a process, so TEST_EXECUTABLES can't reach an executable there; this runs it from the
+# host, and fails when standard output or the exit status differs or it runs past 60 s.
+WASI_EXECUTABLES = {}
+# wasm:end
+
 # The modules the test-support target depends on (fixtures are usually written against the
 # vocabulary module). Empty is fine.
 TEST_SUPPORT_DEPENDENCIES = []
@@ -898,6 +906,13 @@ def check():
         assert not simulator_only(name), f"{name} runs in the simulator alone, which can't start {', '.join(launched)}"
         for e in launched:
             assert e in executables, f"TEST_EXECUTABLES gives {name} the unknown executable {e}"
+    # wasm:begin
+    for name, expected in WASI_EXECUTABLES.items():
+        assert name in executables, f"WASI_EXECUTABLES names unknown executable {name}"
+        assert sorted(expected) == ["exit", "stdout"], f"WASI_EXECUTABLES gives {name} {sorted(expected)}, not exactly exit and stdout"
+        assert isinstance(expected["stdout"], str) and type(expected["exit"]) is int, \
+            f"WASI_EXECUTABLES gives {name} a stdout that isn't a string or an exit that isn't an integer"
+    # wasm:end
     check_resources(names)
     check_generated_sources(names, tests)
     # embedded:begin

@@ -14,7 +14,34 @@ before anything builds, and a group fails when its build wrote no runner for one
 Needs swiftly's 6.4.3 toolchain, its WebAssembly SDK (`swift sdk list`; swift.org's "Getting
 Started with Swift SDKs for WebAssembly" has the install command) and `brew install wasmtime`. If
 the toolchain crashes on the manifest against a newer Xcode's SDK, pass `--xcode
-/Applications/Xcode-<older>.app`.
+/Applications/Xcode-<older>.app`. `--no-swiftly` builds with the `swift` on the PATH, which must
+be the SDK's release.
+<!-- ci:begin -->
+
+CI runs it too: `.github/workflows/WASI.yml`, which CI.yml calls on every branch but main and so
+Release before it releases. It runs in the `swift:6.4.3` container with `--no-swiftly`, installs
+the SDK from `WASM_SDK_URL` (checked against `WASM_SDK_SHA256`) and wasmtime `WASMTIME_VERSION`
+(checked against `WASMTIME_SHA256`), and keeps `.build/wasm/logs` as the run's `wasi-logs` artifact
+when it fails. A new `SWIFT_TOOLCHAIN` needs that release's SDK URL and checksum there.
+<!-- ci:end -->
+
+## Executables
+
+WASI's test runners can't start a child process, so `TEST_EXECUTABLES` doesn't reach an
+executable there. List it in `WASI_EXECUTABLES` (`scripts/modules.py`) with what it must print
+and its exit status: `{"<Executable>": {"stdout": "start\nexit\n", "exit": 0}}`. After the test
+groups, a run without `--targets` builds each one alone (`--product`, every target declared), runs
+it under wasmtime from the checkout, and fails when standard output or the exit status differs,
+or when it is still running after 60 seconds. Standard error passes through unchecked.
+
+A program on WASI ends as soon as every task is waiting and none has work left: with no signal or
+timer that could wake it, it exits 0 at once, after whatever ran before the first wait. WASI has
+no signals, so a program that waits for one elsewhere (a service group waiting for SIGTERM) exits
+there, and output that stops early is the only sign. Give it work that keeps it running and then
+ends it, such as a service whose completion shuts the group down, and pin the whole output in
+`WASI_EXECUTABLES`: the exit 0 alone proves nothing.
+
+## Limits
 
 - One binary of every target can pass wasmtime's limit of a million functions, so targets run in
   groups (`<PROJECT>_WASI_TESTS`, the project's name in capitals, makes `Package.swift` declare
@@ -26,7 +53,9 @@ the toolchain crashes on the manifest against a newer Xcode's SDK, pass `--xcode
 - WASI runs every task on one thread, and a sleep that is cancelled still holds it until its
   deadline. A time limit's timer is such a sleep: the body runs, but the timer then holds the
   thread for the whole limit, so every `.timeLimit` test reports its limit exceeded. The script
-  counts only the issues besides those. Tests run in parallel, so the timers overlap; `--serial`
+  counts only the issues besides those. A test that never returns reports exactly the same, its
+  limit exceeded and nothing else, so on WASI a hang looks like a pass. When code may hang only
+  there, prove it through an executable (Executables, above), which fails at 60 seconds. Tests run in parallel, so the timers overlap; `--serial`
   (Swift Testing's `--no-parallel`) costs each time-limited test its whole limit. A test that
   cancels a real-clock sleep waits it out the same way, which is one more reason code takes its
   clock from `Container` and tests advance a `TestClock`.
