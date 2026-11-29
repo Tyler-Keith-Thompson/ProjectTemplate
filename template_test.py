@@ -1252,6 +1252,84 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("Uncommitted changes", result.stderr)
         self.assertNotIn("push", log)
 
+    def fuzz_script(self, directory, *arguments, corpus=(), seeds=None):
+        """The rendered scripts/fuzz.py run with `arguments` against a stand-in swiftly that builds nothing and a
+        stand-in FuzzGreetings that logs each invocation's arguments on a line. `corpus` names files written to
+        Fuzz/Corpus/FuzzGreetings, `seeds` (when not None) files written to Fuzz/Seeds/FuzzGreetings.
+        Returns the result, the log's lines and the project."""
+        rendered = self.render(directory / "project", "--library", "--fuzz")
+        bin_directory, log = directory / "bin", directory / "log"
+        bin_directory.mkdir(parents=True)
+        (bin_directory / "swiftly").write_text("#!/bin/bash\nexit 0\n")
+        (bin_directory / "swiftly").chmod(0o755)
+        binary = rendered / "Fuzz" / ".build" / "release" / "FuzzGreetings"
+        binary.parent.mkdir(parents=True)
+        binary.write_text(f"#!/bin/bash\necho \"$*\" >> '{log}'\n")
+        binary.chmod(0o755)
+        for kind, names in [("Corpus", corpus), ("Seeds", seeds)]:
+            if names is not None:
+                (rendered / "Fuzz" / kind / "FuzzGreetings").mkdir(parents=True)
+                for name in names:
+                    (rendered / "Fuzz" / kind / "FuzzGreetings" / name).write_text(name)
+        result = subprocess.run([sys.executable, str(rendered / "scripts" / "fuzz.py"), *arguments], capture_output=True,
+                                text=True, env={**os.environ, "PATH": f"{bin_directory}:{os.environ['PATH']}"})
+        return result, log.read_text().splitlines() if log.exists() else [], rendered
+
+    def test_fuzz_regress_replays_the_sorted_corpus_and_seed_files(self):
+        result, log, rendered = self.fuzz_script(self.scratch / "fuzz-regress-seeds", "regress",
+                                                 corpus=["b", "d"], seeds=["c", "a"])
+        corpus, seeds = rendered / "Fuzz" / "Corpus" / "FuzzGreetings", rendered / "Fuzz" / "Seeds" / "FuzzGreetings"
+        expected = [str(corpus / "b"), str(corpus / "d"), str(seeds / "a"), str(seeds / "c")]
+
+        actual = log[0].split()[-4:]
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(log), 1, log)
+        self.assertEqual(actual, expected)
+        self.assertIn("4 inputs  ok", result.stdout)
+
+    def test_fuzz_regress_replays_seeds_alone_on_a_fresh_clone(self):
+        result, log, rendered = self.fuzz_script(self.scratch / "fuzz-regress-fresh", "regress", corpus=None, seeds=["a"])
+        expected = str(rendered / "Fuzz" / "Seeds" / "FuzzGreetings" / "a")
+
+        actual = log[0].split()[-1]
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(actual, expected)
+        self.assertIn("1 inputs  ok", result.stdout)
+
+    def test_fuzz_regress_says_no_corpus_or_seeds_when_both_are_empty(self):
+        result, log, _ = self.fuzz_script(self.scratch / "fuzz-regress-empty", "regress", corpus=None)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("FuzzGreetings", result.stdout)
+        self.assertIn("no corpus or seeds", result.stdout)
+        self.assertEqual(log, [])
+
+    def test_fuzz_run_reads_the_seeds_after_the_corpus_and_leaves_them_out_of_the_merge(self):
+        result, log, rendered = self.fuzz_script(self.scratch / "fuzz-run-seeds", "run", "-t", "1", "-j", "1",
+                                                 seeds=["a"])
+        corpus, seeds = rendered / "Fuzz" / "Corpus" / "FuzzGreetings", rendered / "Fuzz" / "Seeds" / "FuzzGreetings"
+
+        fork, merge = log
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(fork.startswith("-fork=1 "), fork)
+        self.assertTrue(fork.endswith(f" {corpus} {seeds}"), fork)
+        self.assertTrue(merge.startswith("-merge=1 "), merge)
+        self.assertNotIn(str(seeds), merge)
+        self.assertEqual(sorted(p.name for p in seeds.iterdir()), ["a"])
+
+    def test_fuzz_run_passes_no_seed_directory_when_the_target_has_none(self):
+        result, log, rendered = self.fuzz_script(self.scratch / "fuzz-run-no-seeds", "run", "-t", "1", "-j", "1")
+        corpus = rendered / "Fuzz" / "Corpus" / "FuzzGreetings"
+
+        fork = log[0]
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(fork.endswith(f" {corpus}"), fork)
+        self.assertNotIn("Seeds", fork)
+
     def test_add_watchos_refuses_a_type_it_doesnt_apply_to(self):
         project = self.project("add-watchos-server", {"type": "server"}, "--server")
 
