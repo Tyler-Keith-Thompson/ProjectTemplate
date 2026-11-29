@@ -45,6 +45,9 @@
 #                           the library built with the Swift SDK for Android and called through
 #                           JNI, with instrumented tests on an emulator (`just android`,
 #                           `just android-test`).
+#   --windows               Library only, with CI: SwiftPM builds and tests the package on a Windows
+#                           runner (.github/workflows/Windows.yml, which CI calls), and
+#                           `just windows` runs that job on the committed HEAD from a Mac.
 #   --performance           Library or server: the error convention of a high-performance library.
 #                           Plain spellings trap on a precondition failure and `checked:` spellings
 #                           throw, with exit tests for every trap and AGENTS.md's Performance
@@ -66,7 +69,7 @@
 #                           workflows run in Linux containers, and its tests need a Mac.
 #   --no-benchmarks, --no-mutation, --no-fuzz,
 #                           --no-differential, --no-wasm, --no-explore, --no-views, --no-examples, --no-ios, --no-simulator,
-#                           --no-watchos, --no-tvos, --no-visionos, --no-android, --no-performance, --no-fly,
+#                           --no-watchos, --no-tvos, --no-visionos, --no-android, --no-windows, --no-performance, --no-fly,
 #                           --no-database, --no-trunk
 #   --yes, -y               Ask nothing.
 #   --render-only           Copy, rename and keep or drop the optional sections, then stop: no
@@ -77,13 +80,13 @@
 # templates/ios/, the app type, --ios and --simulator templates/simulator/, --watchos,
 # --tvos and --visionos templates/<platform>/ and templates/apple_simulator/, a library with any of
 # --ios, --simulator and those templates/apple_docs/, --android
-# templates/android/, and CI adds templates/ci/: the GitHub Actions workflows, kept there so
+# templates/android/, --windows templates/windows/, and CI adds templates/ci/: the GitHub Actions workflows, kept there so
 # the template repository runs none of them. Each optional piece keeps or drops the sections marked
 # for it (.github/docs/working-on-the-template.md, "Optional pieces").
 set -euo pipefail
 
 usage() {
-    sed -n '3,69p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '3,76p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit "${1:-1}"
 }
 
@@ -100,6 +103,7 @@ IOS=""
 SIMULATOR_OPTION=""
 WATCHOS=""
 ANDROID=""
+WINDOWS=""
 TVOS=""
 VISIONOS=""
 PERFORMANCE=""
@@ -143,6 +147,8 @@ while [ $# -gt 0 ]; do
         --no-watchos) WATCHOS=false ;;
         --android) ANDROID=true ;;
         --no-android) ANDROID=false ;;
+        --windows) WINDOWS=true ;;
+        --no-windows) WINDOWS=false ;;
         --tvos) TVOS=true ;;
         --no-tvos) TVOS=false ;;
         --visionos) VISIONOS=true ;;
@@ -253,6 +259,10 @@ if [ "$TYPE" != library ] && [ "$ANDROID" = true ]; then
     echo "--android applies to the library type only (the others are Apple apps, servers or firmware)" >&2
     exit 1
 fi
+if [ "$TYPE" != library ] && [ "$WINDOWS" = true ]; then
+    echo "--windows applies to the library type only (the others are Apple apps, servers on Linux or firmware)" >&2
+    exit 1
+fi
 for option in "watchos:$WATCHOS" "tvos:$TVOS" "visionos:$VISIONOS"; do
     if [ "$TYPE" != library ] && [ "${option#*:}" = true ]; then
         echo "--${option%%:*} applies to the library type only (the others build for macOS or iOS alone)" >&2
@@ -317,6 +327,10 @@ elif [ "$TRUNK" = true ]; then
 else
     TRUNK=false
 fi
+if [ "$CI" = false ] && [ "$WINDOWS" = true ]; then
+    echo "--windows needs CI: Windows builds the package in a GitHub Actions job" >&2
+    exit 1
+fi
 if [ "$TYPE" = server ]; then
     FLY="$(ask_unset "$FLY" "Deploy to Fly.io?")"
     if [ "$FLY" = true ]; then
@@ -360,6 +374,9 @@ else
     TVOS="$(ask_unset "$TVOS" "Tests in the tvOS simulator, and a build for tvOS devices?")"
     VISIONOS="$(ask_unset "$VISIONOS" "Tests in the visionOS simulator, and a build for visionOS devices?")"
     ANDROID="$(ask_unset "$ANDROID" "An Android app over the library (Swift SDK for Android, Gradle), with emulator tests?")"
+    if [ "$CI" = true ]; then
+        WINDOWS="$(ask_unset "$WINDOWS" "SwiftPM tests on Windows, in a CI job?")"
+    fi
     ask_performance
 fi
 # Only the library and server types take --simulator and --performance; elsewhere the type decides.
@@ -370,6 +387,8 @@ fi
 [ -n "$TVOS" ] || TVOS=false
 [ -n "$VISIONOS" ] || VISIONOS=false
 [ -n "$ANDROID" ] || ANDROID=false
+# Only the library type with CI takes --windows.
+[ -n "$WINDOWS" ] || WINDOWS=false
 BENCHMARKS="$(ask_unset "$BENCHMARKS" "Benchmarks package?")"
 MUTATION="$(ask_unset "$MUTATION" "Mutation testing?")"
 FUZZ="$(ask_unset "$FUZZ" "Fuzzing with libFuzzer?")"
@@ -413,7 +432,7 @@ MACOS_DOCS=false
 { [ "$VIEWS" = true ] || [ "$APPLE_DOCS" = true ]; } && MACOS_DOCS=true
 
 if [ "$RENDER_ONLY" = false ]; then
-    echo "Creating $NAME ($TYPE; benchmarks: $BENCHMARKS, mutation: $MUTATION, fuzz: $FUZZ, differential: $DIFFERENTIAL, wasm: $WASM, explore: $EXPLORE, views: $VIEWS, examples: $EXAMPLES, ios: $IOS, simulator: $SIMULATOR_OPTION, watchos: $WATCHOS, tvos: $TVOS, visionos: $VISIONOS, android: $ANDROID, performance: $PERFORMANCE, fly: $FLY, database: $DATABASE, ci: $CI, trunk: $TRUNK) at $DEST"
+    echo "Creating $NAME ($TYPE; benchmarks: $BENCHMARKS, mutation: $MUTATION, fuzz: $FUZZ, differential: $DIFFERENTIAL, wasm: $WASM, explore: $EXPLORE, views: $VIEWS, examples: $EXAMPLES, ios: $IOS, simulator: $SIMULATOR_OPTION, watchos: $WATCHOS, tvos: $TVOS, visionos: $VISIONOS, android: $ANDROID, windows: $WINDOWS, performance: $PERFORMANCE, fly: $FLY, database: $DATABASE, ci: $CI, trunk: $TRUNK) at $DEST"
 fi
 
 mkdir -p "$DEST"
@@ -481,6 +500,7 @@ fi
 [ "$TVOS" = true ] && copy_template templates/tvos --exclude '.DS_Store'
 [ "$VISIONOS" = true ] && copy_template templates/visionos --exclude '.DS_Store'
 [ "$ANDROID" = true ] && copy_template templates/android --exclude '.DS_Store'
+[ "$WINDOWS" = true ] && copy_template templates/windows --exclude '.DS_Store'
 if [ "$APPLE_SIMULATOR" = true ]; then
     copy_template templates/apple_simulator --exclude '.DS_Store'
 elif [ "$SIMULATOR" = true ]; then
@@ -548,7 +568,7 @@ done
 #                                                       it stops the render, naming file and line
 #
 # <comment> is #, // or <!--. Blocks nest; a line is kept when every enclosing block is.
-python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "tvos=$TVOS" "visionos=$VISIONOS" "android=$ANDROID" "apple_simulator=$APPLE_SIMULATOR" "apple_docs=$APPLE_DOCS" "macos_docs=$MACOS_DOCS" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "fly=$FLY" \
+python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "tvos=$TVOS" "visionos=$VISIONOS" "android=$ANDROID" "windows=$WINDOWS" "apple_simulator=$APPLE_SIMULATOR" "apple_docs=$APPLE_DOCS" "macos_docs=$MACOS_DOCS" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "fly=$FLY" \
     "database=$DATABASE" "litestream=$LITESTREAM" "ci=$CI" "trunk=$TRUNK" "template=false" <<'PY'
 import pathlib, re, sys
 
@@ -642,14 +662,14 @@ if COMMIT="$(git -C "$TEMPLATE" rev-parse --verify HEAD 2>/dev/null)"; then
         MODIFIED=true
         echo "Note: the template has uncommitted changes, so the stamp in .template.json is approximate." >&2
     fi
-    python3 - "$DEST/.template.json" "$COMMIT" "$NAME" "$TYPE" "$BENCHMARKS" "$MUTATION" "$FUZZ" "$DIFFERENTIAL" "$WASM" "$EXPLORE" "$VIEWS" "$EXAMPLES" "$IOS" "$SIMULATOR_OPTION" "$WATCHOS" "$TVOS" "$VISIONOS" "$ANDROID" "$PERFORMANCE" "$FLY" "$DATABASE" "$CI" "$TRUNK" "$MODIFIED" <<'PY'
+    python3 - "$DEST/.template.json" "$COMMIT" "$NAME" "$TYPE" "$BENCHMARKS" "$MUTATION" "$FUZZ" "$DIFFERENTIAL" "$WASM" "$EXPLORE" "$VIEWS" "$EXAMPLES" "$IOS" "$SIMULATOR_OPTION" "$WATCHOS" "$TVOS" "$VISIONOS" "$ANDROID" "$WINDOWS" "$PERFORMANCE" "$FLY" "$DATABASE" "$CI" "$TRUNK" "$MODIFIED" <<'PY'
 import json, sys
 
-path, commit, name, kind, benchmarks, mutation, fuzz, differential, wasm, explore, views, examples, ios, simulator, watchos, tvos, visionos, android, performance, fly, database, ci, trunk, modified = sys.argv[1:]
+path, commit, name, kind, benchmarks, mutation, fuzz, differential, wasm, explore, views, examples, ios, simulator, watchos, tvos, visionos, android, windows, performance, fly, database, ci, trunk, modified = sys.argv[1:]
 stamp = {"commit": commit, "name": name, "type": kind, "benchmarks": benchmarks == "true",
          "mutation": mutation == "true", "fuzz": fuzz == "true",
          "differential": differential == "true", "wasm": wasm == "true",
-         "explore": explore == "true", "views": views == "true", "examples": examples == "true", "ios": ios == "true", "simulator": simulator == "true", "watchos": watchos == "true", "tvos": tvos == "true", "visionos": visionos == "true", "android": android == "true", "performance": performance == "true", "fly": fly == "true", "database": database == "true",
+         "explore": explore == "true", "views": views == "true", "examples": examples == "true", "ios": ios == "true", "simulator": simulator == "true", "watchos": watchos == "true", "tvos": tvos == "true", "visionos": visionos == "true", "android": android == "true", "windows": windows == "true", "performance": performance == "true", "fly": fly == "true", "database": database == "true",
          "ci": ci == "true", "trunk": trunk == "true"}
 if modified == "true":
     stamp["modified"] = True

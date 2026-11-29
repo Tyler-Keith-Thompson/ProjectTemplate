@@ -22,14 +22,14 @@
       renders the throwing error convention, and how to keep trap and `checked:` spellings.
 
   ./template.py stamp PROJECT [--type library|server|embedded|mcp|app] [--benchmarks] [--mutation] [--fuzz]
-                              [--differential] [--wasm] [--explore] [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--performance]
+                              [--differential] [--wasm] [--explore] [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance]
                               [--fly] [--database] [--no-ci]
                               [--trunk] [--name NAME] [--commit REVISION]
       Record that PROJECT matches the template at REVISION (default HEAD) with these options, for a
       project made before bootstrap.sh wrote stamps. Later updates merge only what changed after it.
 
   ./template.py add PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--wasm] [--explore]
-                            [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--performance] [--fly] [--database] [--ci] [--trunk]
+                            [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance] [--fly] [--database] [--ci] [--trunk]
       Turn options on in a project made without them. The template is rendered at the stamped commit
       with the stamp's options and again with the new ones added, and every file that differs is
       merged three ways into the project, as `update` does; the stamp then records the options. It
@@ -38,7 +38,7 @@
       uncommitted changes.
 
   ./template.py remove PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--wasm] [--explore]
-                               [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--performance] [--fly] [--database] [--ci]
+                               [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance] [--fly] [--database] [--ci]
                                [--trunk]
       Turn options off, the mirror of `add`. The template is rendered at the stamped commit with the
       stamp's options and again with these turned off, and every file that differs is merged three
@@ -99,7 +99,7 @@ def write_stamp(project, stamp):
     (project / STAMP).write_text(json.dumps(stamp, indent=2) + "\n")
 
 
-FEATURES = ("benchmarks", "mutation", "fuzz", "differential", "wasm", "explore", "views", "examples", "ios", "simulator", "watchos", "tvos", "visionos", "android", "performance", "fly", "database", "ci", "trunk")
+FEATURES = ("benchmarks", "mutation", "fuzz", "differential", "wasm", "explore", "views", "examples", "ios", "simulator", "watchos", "tvos", "visionos", "android", "windows", "performance", "fly", "database", "ci", "trunk")
 # Options on unless the stamp says otherwise: a stamp from before the option had it.
 ON_BY_DEFAULT = ("ci",)
 
@@ -151,6 +151,7 @@ SIGNATURES = {
     "tvos": "tools/tvos/BUILD.bazel",
     "visionos": "tools/visionos/BUILD.bazel",
     "android": "Android/settings.gradle.kts",
+    "windows": ".github/workflows/Windows.yml",
     "fly": "fly.toml",
     "database": "Sources/App/Database",
     "ci": ".github/workflows/CI.yml",
@@ -556,7 +557,7 @@ def print_report(report, regenerate, swift_note=None):
 
 # Options that apply to some types only: the types each applies to.
 TYPE_ONLY = {"wasm": ("library", "embedded"), "explore": ("library",), "views": ("library",), "examples": ("library",), "ios": ("library", "server"), "simulator": ("library", "server"),
-             "watchos": ("library",), "tvos": ("library",), "visionos": ("library",), "android": ("library",),
+             "watchos": ("library",), "tvos": ("library",), "visionos": ("library",), "android": ("library",), "windows": ("library",),
              # Firmware, MCP servers and apps throw rather than trap.
              "performance": ("library", "server"), "fly": ("server",), "database": ("server",),
              # The workflows run in Linux containers; an iOS app's tests need a Mac.
@@ -575,6 +576,8 @@ def add(arguments):
         sys.exit(f"{', '.join('--' + feature for feature in wrong_type)} doesn't apply to the {stamp['type']} type")
     if "trunk" in wanted and not (enabled(stamp, "ci") or "ci" in wanted):
         sys.exit("--trunk needs CI: the merge queue waits for CI's checks; add --ci with it")
+    if "windows" in wanted and not (enabled(stamp, "ci") or "ci" in wanted):
+        sys.exit("--windows needs CI: Windows builds the package in a GitHub Actions job; add --ci with it")
     new_features = [feature for feature in wanted if not has(stamp, feature)]
     if not new_features:
         print(f"{project.name} already has {', '.join('--' + feature for feature in wanted)}.")
@@ -617,6 +620,8 @@ def remove(arguments):
                  f"(its {STAMP} has it off), so there is nothing to remove")
     if "ci" in wanted and enabled(stamp, "trunk") and "trunk" not in wanted:
         sys.exit("--trunk needs CI: the merge queue waits for CI's checks; remove --trunk with it")
+    if "ci" in wanted and enabled(stamp, "windows") and "windows" not in wanted:
+        sys.exit("--windows needs CI: Windows builds the package in a GitHub Actions job; remove --windows with it")
     kept_by = [feature for feature in wanted
                if feature in IMPLIED_BY and enabled(stamp, IMPLIED_BY[feature]) and IMPLIED_BY[feature] not in wanted]
     if kept_by:
@@ -715,6 +720,7 @@ def stamp_command(arguments):
         "tvos": arguments.tvos,
         "visionos": arguments.visionos,
         "android": arguments.android,
+        "windows": arguments.windows,
         "performance": arguments.performance,
         "fly": arguments.fly,
         "database": arguments.database,

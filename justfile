@@ -249,6 +249,12 @@ android-test *args="":
     python3 -u {{PROJECT_ROOT}}/scripts/android.py test {{args}}
 # android:end
 
+# windows:begin
+[doc('Run the Windows CI job (.github/workflows/Windows.yml) on the committed HEAD and wait for it: Bazel builds nothing for Windows (docs/agents/windows.md)')]
+windows *args="":
+    python3 -u {{PROJECT_ROOT}}/scripts/windows_ci.py {{args}}
+# windows:end
+
 # explore:begin
 [doc('Build the browser explorer (Explore/) as size-optimized release WebAssembly into Explore/dist; EXPLORE_XCODE=/Applications/Xcode-<older>.app if the toolchain crashes on a newer SDK')]
 explore:

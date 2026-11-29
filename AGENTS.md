@@ -53,6 +53,7 @@ tools/embedded.bzl               Modules compiled as Embedded Swift, through too
 Dockerfile                       The production image, built with SwiftPM <!-- server:line -->
 LoadTests/load.js                The k6 load test that `just load` runs against the image <!-- server:line -->
 fly.toml                         The Fly.io app <!-- fly:line -->
+.github/workflows/Windows.yml    SwiftPM's tests on Windows, a job CI calls; `just windows` runs it alone <!-- windows:line -->
 .trunk/trunk.yaml                The checks Trunk's merge queue waits for before it merges to main <!-- trunk:line -->
 litestream.yml                   SQLite replication to B2; scripts/docker-entrypoint.sh runs it <!-- litestream:line -->
 ```
@@ -87,6 +88,15 @@ APK; `just android-test` runs the instrumented tests (`Android/app/src/androidTe
 emulator. Neither runs under `just test`. `docs/agents/android.md` says how to install the SDKs and
 make the emulator.
 <!-- android:end -->
+<!-- windows:begin -->
+Windows builds and tests the package with SwiftPM alone, in `.github/workflows/Windows.yml`, a job
+CI runs on every branch but main and Release runs before it releases. Bazel never builds for
+Windows, since rules_swift's Windows support doesn't cover what the Bazel graph uses (the DocC
+rules, the mocks' build settings, the test runners), so `just test` checks nothing under
+`#if os(Windows)`. `just windows` runs the job on the committed HEAD from a Mac or Linux and waits
+for it. `NON_WINDOWS_PACKAGES` and `NON_WINDOWS_TARGETS` (`scripts/modules.py`) leave out what
+can't build there. `docs/agents/windows.md` has the rest.
+<!-- windows:end -->
 
 ### Module graph
 
@@ -127,6 +137,7 @@ Every shell command gets a timeout. macOS has no `timeout`; use
 | `just explore` | Build the browser explorer into `Explore/dist`; serve it to try a page <!-- explore:line --><!-- !ci:line --> |
 | `just examples-test`, `just example-ios` / `-mac` / `-visionos` / `-watchos`, `just examples` | The examples' tests (SwiftPM, in `Examples/`); build one Apple example app; every app, then the tests <!-- examples:line --> |
 | `just android`, `just android-test [--avd X]` | The Android app's debug APK; its instrumented tests on the one device `adb` lists, else on an emulator booted without a window <!-- android:line --> |
+| `just windows` | The Windows CI job on the committed HEAD, through a `windows-check/` branch it deletes afterwards; its log when it fails <!-- windows:line --> |
 | `just test-release` | `--config=release`: builds and runs only the `XPerformanceTests` targets |
 | `just spm-test`, `just verify` | SwiftPM tests; both build systems |
 | `just modules` | Regenerate build files from `scripts/modules.py` |
@@ -511,6 +522,7 @@ Watch for these:
 | `Benchmarks/`, or an API the benchmarks call | `cd Benchmarks && env -u TOOLCHAINS xcrun --toolchain default swift build -c release` <!-- benchmarks:line --> |
 | `Examples/`, or an API the examples call | `just examples-test`, then each `just example-*` the change touches (`just examples` for all) <!-- examples:line --> |
 | `Android/`, `scripts/android.py`, or an API the app calls | `just android-test` (needs the Android SDK and an emulator; say so when they aren't installed) <!-- android:line --> |
+| Code under `#if os(Windows)`, `NON_WINDOWS_PACKAGES`, `NON_WINDOWS_TARGETS` or `.github/workflows/Windows.yml` | `just windows`, after committing <!-- windows:line --> |
 | A change meant to be faster | `just bench-simulated-compare --target <Module>Benchmarks`, not `just bench-compare` <!-- benchmarks:line --> |
 
 ### Pushing

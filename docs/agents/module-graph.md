@@ -137,3 +137,8 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   `NON_WASI_PACKAGES` too: its products are linked on every other platform, so the package still
   builds for wasm32-wasi, and the code that uses them sits under `#if canImport(...)`.
 <!-- wasi:end -->
+<!-- windows:begin -->
+- A package that doesn't build on Windows goes in `NON_WINDOWS_PACKAGES` the same way, and a
+  module, executable or test target that can't goes in `NON_WINDOWS_TARGETS`, with everything that
+  depends on it (`docs/agents/windows.md`).
+<!-- windows:end -->

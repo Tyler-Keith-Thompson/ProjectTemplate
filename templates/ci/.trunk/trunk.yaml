@@ -7,3 +7,4 @@ merge:
   required_statuses:
     - Bazel tests
     - SwiftPM tests
+    - Windows / SwiftPM tests # windows:line

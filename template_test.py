@@ -622,7 +622,7 @@ class TemplateCommandTests(unittest.TestCase):
         spec.loader.exec_module(template)
         everywhere = ["benchmarks", "mutation", "fuzz", "differential"]
         every_option = {
-            "library": everywhere + ["wasm", "explore", "views", "examples", "ios", "simulator", "performance", "trunk"],
+            "library": everywhere + ["wasm", "explore", "views", "examples", "ios", "simulator", "performance", "trunk", "windows"],
             "server": everywhere + ["ios", "simulator", "performance", "fly", "database", "trunk"],
             "embedded": everywhere + ["wasm", "trunk"],
             "mcp": everywhere + ["trunk"],
@@ -1053,6 +1053,160 @@ class TemplateCommandTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"No device on adb and no emulator '{NAME.lower()}' (emulator -list-avds: other)", result.stderr)
+
+    def test_windows_renders_a_swiftpm_job_on_the_swift_release_that_ci_calls(self):
+        directory = self.render(self.scratch / "windows-library", "--library", "--windows", "--trunk")
+        swift = re.search(r'^SWIFT = "([^"]*)"$', (directory / "scripts" / "modules.py").read_text(), re.MULTILINE).group(1)
+
+        workflow = (directory / ".github" / "workflows" / "Windows.yml").read_text()
+        ci = (directory / ".github" / "workflows" / "CI.yml").read_text()
+
+        self.assertIn("    runs-on: windows-2025\n", workflow)
+        self.assertIn(f"          swift-version: swift-{swift}-release\n          swift-build: {swift}-RELEASE\n", workflow)
+        self.assertIn("        run: swift test\n", workflow)
+        self.assertIn("  push:\n    branches:\n      - 'windows-check/**'\n  workflow_dispatch:\n  workflow_call:\n", workflow)
+        self.assertIn("      - '!main'\n      - '!windows-check/**'\n", ci)
+        self.assertIn("  windows:\n    name: Windows\n    uses: ./.github/workflows/Windows.yml\n", ci)
+        self.assertIn("    - SwiftPM tests\n    - Windows / SwiftPM tests\n", (directory / ".trunk" / "trunk.yaml").read_text())
+        self.assertIn("windows *args=\"\":\n    python3 -u {{PROJECT_ROOT}}/scripts/windows_ci.py {{args}}\n",
+                      (directory / "justfile").read_text())
+        self.assertTrue((directory / "scripts" / "windows_ci.py").is_file())
+        self.assertTrue((directory / "docs" / "agents" / "windows.md").is_file())
+        self.assertIn("NON_WINDOWS_TARGETS = []\n", (directory / "scripts" / "modules.py").read_text())
+        self.assertIn("rules_swift's Windows support", (directory / "AGENTS.md").read_text())
+
+    def test_a_library_without_windows_renders_none_of_it(self):
+        directory = self.render(self.scratch / "no-windows-library", "--library", "--trunk", "--wasm")
+
+        rendered = tree(directory)
+
+        self.assertFalse([path for path in rendered if "windows" in path.lower()])
+        for path, text in rendered.items():
+            self.assertNotIn(b"NON_WINDOWS", text, path)
+            self.assertNotIn(b"windows-check", text, path)
+            self.assertNotIn(b"nonWindows", text, path)
+
+    def test_windows_refuses_a_type_it_doesnt_apply_to_and_a_project_without_ci(self):
+        server = run("bash", str(self.template / "bootstrap.sh"), "--render-only", "--server", "--windows", NAME,
+                     str(self.scratch / "windows-server"), cwd=self.scratch)
+        no_ci = run("bash", str(self.template / "bootstrap.sh"), "--render-only", "--library", "--no-ci", "--windows", NAME,
+                    str(self.scratch / "windows-no-ci"), cwd=self.scratch)
+        project = self.project("add-windows-no-ci", {"ci": False}, "--library", "--no-ci")
+        with_windows = self.project("remove-ci-windows", {"windows": True}, "--library", "--windows")
+
+        added = self.template_py("add", str(project), "--windows")
+        removed = self.template_py("remove", str(with_windows), "--ci")
+
+        self.assertNotEqual(server.returncode, 0)
+        self.assertIn("--windows applies to the library type only", server.stderr)
+        self.assertNotEqual(no_ci.returncode, 0)
+        self.assertIn("--windows needs CI", no_ci.stderr)
+        self.assertNotEqual(added.returncode, 0)
+        self.assertIn("--windows needs CI", added.stderr)
+        self.assertNotEqual(removed.returncode, 0)
+        self.assertIn("remove --windows with it", removed.stderr)
+
+    def test_add_windows_to_a_library_gives_a_fresh_render_with_it_plus_the_project_edits(self):
+        project = self.project("add-windows", {}, "--library")
+        self.own_edits(project)
+        expected = self.render(self.scratch / "expected-windows", "--library", "--windows")
+        agents = expected / "AGENTS.md"
+        agents.write_text(agents.read_text().replace(PLACEHOLDER, DESCRIPTION))
+        (expected / "Sources" / "Greetings" / "Farewell.swift").write_text("public let farewell = \"Goodbye\"\n")
+
+        result = self.template_py("add", str(project), "--windows")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        actual, wanted = tree(project), tree(expected)
+        self.assertEqual(sorted(actual), sorted(wanted))
+        for path in sorted(wanted):
+            self.assertEqual(actual[path], wanted[path], path)
+        self.assertIn(".github/workflows/Windows.yml", actual)
+        self.assertTrue(json.loads((project / ".template.json").read_text())["windows"])
+
+    def test_the_windows_tables_leave_targets_and_products_out_of_the_manifest_on_windows_alone(self):
+        directory = self.render(self.scratch / "windows-tables", "--library", "--windows")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text()
+                           .replace("NON_WINDOWS_TARGETS = []\n", 'NON_WINDOWS_TARGETS = ["Greetings", "GreetingsTests"]\n')
+                           .replace("NON_WINDOWS_PACKAGES = []\n", 'NON_WINDOWS_PACKAGES = ["swiftprng"]\n'))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = (directory / "Package.swift").read_text()
+        umbrella = (directory / "Sources" / NAME / f"{NAME}.swift").read_text()
+        self.assertIn('#if os(Windows)\nlet nonWindowsTargets: Set<String> = ["Greetings", "GreetingsTests"]\n'
+                      "#else\nlet nonWindowsTargets: Set<String> = []\n#endif\n", manifest)
+        self.assertIn("    products: products.filter { !nonWindowsTargets.contains($0.name) },\n", manifest)
+        self.assertIn("    targets: targets.filter { !nonWindowsTargets.contains($0.name) }\n", manifest)
+        self.assertIn(f'    .target(name: "{NAME}", dependencies: ["Greetings"].filter {{ !nonWindowsTargets.contains($0) }}'
+                      ".map { Target.Dependency.target(name: $0) }, exclude: bazelFiles),\n", manifest)
+        self.assertIn('.product(name: "Sampling", package: "swiftprng", condition: .when(platforms: nonWindowsPlatforms))', manifest)
+        self.assertIn("    .linux, .android, .wasi, .openbsd,\n", manifest)
+        self.assertIn("#if !os(Windows)\n@_exported import Greetings\n#endif\n", umbrella)
+
+    def test_the_windows_tables_refuse_unknown_names_and_a_dependent_left_in(self):
+        cases = [
+            ('NON_WINDOWS_TARGETS = ["Nope"]\n', "NON_WINDOWS_TARGETS names Nope, which is no module"),
+            ('NON_WINDOWS_TARGETS = ["Greetings"]\n', "GreetingsTests depends on Greetings, which NON_WINDOWS_TARGETS leaves out"),
+            ('NON_WINDOWS_PACKAGES = ["nope"]\n', "NON_WINDOWS_PACKAGES names unknown package nope"),
+        ]
+        directory = self.render(self.scratch / "windows-refusals", "--library", "--windows")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        found = {}
+
+        for row, _ in cases:
+            table = row.split(" = ")[0]
+            modules.write_text(original.replace(f"{table} = []\n", row))
+            found[row] = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        for row, message in cases:
+            self.assertNotEqual(found[row].returncode, 0, row)
+            self.assertIn(message, found[row].stderr, row)
+
+    def windows_ci(self, directory, *, dirty=False, passes=True):
+        """The rendered scripts/windows_ci.py run against stand-in git and gh that log their arguments.
+        Returns the result and the log."""
+        rendered = self.render(directory / "project", "--library", "--windows")
+        bin_directory, log = directory / "bin", directory / "log"
+        bin_directory.mkdir(parents=True)
+        status = " M Sources/Greetings/Greeting.swift" if dirty else ""
+        (bin_directory / "git").write_text(
+            f"#!/bin/bash\necho \"git $*\" >> '{log}'\n"
+            f"case \"$1\" in status) echo '{status}' | sed '/^$/d' ;; rev-parse) echo 0123456789abcdef0123 ;; esac\n")
+        (bin_directory / "gh").write_text(
+            f"#!/bin/bash\necho \"gh $*\" >> '{log}'\n"
+            f"case \"$1 $2\" in 'run list') echo 42 ;; 'run watch') exit {0 if passes else 1} ;; 'run view') echo 'failed step log' ;; esac\n")
+        for tool in ["git", "gh"]:
+            (bin_directory / tool).chmod(0o755)
+        result = subprocess.run([sys.executable, str(rendered / "scripts" / "windows_ci.py")], capture_output=True, text=True,
+                                env={**os.environ, "PATH": f"{bin_directory}:{os.environ['PATH']}"})
+        return result, log.read_text() if log.exists() else ""
+
+    def test_just_windows_pushes_head_to_a_check_branch_watches_its_run_and_deletes_the_branch(self):
+        result, log = self.windows_ci(self.scratch / "windows-ci-pass")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("git push --quiet origin 0123456789abcdef0123:refs/heads/windows-check/0123456789ab\n", log)
+        self.assertIn("gh run list --workflow Windows.yml --branch windows-check/0123456789ab --commit 0123456789abcdef0123", log)
+        self.assertIn("gh run watch 42 --exit-status\n", log)
+        self.assertTrue(log.endswith("git push --quiet origin --delete windows-check/0123456789ab\n"), log)
+
+    def test_just_windows_prints_the_failed_log_fails_and_still_deletes_the_branch(self):
+        result, log = self.windows_ci(self.scratch / "windows-ci-fail", passes=False)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("failed step log", result.stdout)
+        self.assertTrue(log.endswith("git push --quiet origin --delete windows-check/0123456789ab\n"), log)
+
+    def test_just_windows_refuses_uncommitted_changes_and_pushes_nothing(self):
+        result, log = self.windows_ci(self.scratch / "windows-ci-dirty", dirty=True)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Uncommitted changes", result.stderr)
+        self.assertNotIn("push", log)
 
     def test_add_watchos_refuses_a_type_it_doesnt_apply_to(self):
         project = self.project("add-watchos-server", {"type": "server"}, "--server")
