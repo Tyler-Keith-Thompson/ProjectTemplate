@@ -28,9 +28,9 @@ Apps/ProjectName/                The iOS app: the composition root, Info.plist a
 tools/test_host/                 The empty app every simulator test runs inside, so windows get a scene <!-- simulator:line -->
 tools/ui_test/                   The runner every UI test (`ios_ui_test`) takes, or its pre-action for one's own: it uninstalls the app first <!-- simulator:line -->
 tools/watchos/                   The watchOS simulator tests' runner (WATCH_SIMULATOR_TESTS) <!-- watchos:line -->
-tools/tvos/                      The tvOS simulator tests' runner (TVOS_SIMULATOR_TESTS) <!-- tvos:line -->
-tools/visionos/                  The visionOS simulator tests' runner (VISIONOS_SIMULATOR_TESTS) <!-- visionos:line -->
-tools/apple_simulator/           The runner rule those take, and the rule that builds the tests for devices <!-- apple_simulator:line -->
+tools/tvos/                      The tvOS simulator tests' runner (TVOS_SIMULATOR_TESTS) and the hosted ones' app <!-- tvos:line -->
+tools/visionos/                  The visionOS simulator tests' runner (VISIONOS_SIMULATOR_TESTS) and the hosted ones' app <!-- visionos:line -->
+tools/apple_simulator/           The runner rule those take, the host apps' code, and the rule that builds the tests for devices <!-- apple_simulator:line -->
 tools/iphone/                    The scripts `just phone-install` and `just phone-provision` run, and their test <!-- app:line -->
 Sources/GreetingsUI/             GreetingCard, a SwiftUI view of a Greeting for macOS and iOS <!-- views:line -->
 Tests/GreetingsUITests/          Its ViewInspector and snapshot tests, run on the Mac; __Snapshots__ the references <!-- views:line -->
@@ -166,8 +166,9 @@ Every shell command gets a timeout. macOS has no `timeout`; use
   (`scripts/modules.py`) runs in that simulator (`<Target>WatchSimulator`, `TVSimulator`, <!-- apple_simulator:line -->
   `VisionSimulator`) and is built and linked for its devices (`<Target>WatchDevice`, ...), under <!-- apple_simulator:line -->
   `just test` on a Mac with the runtime of Xcode's SDK for it installed; Linux skips both. Its exit <!-- apple_simulator:line -->
-  tests sit under `#if !os(iOS) && !os(watchOS) && !os(tvOS) && !os(visionOS)`. <!-- apple_simulator:line -->
-  `docs/agents/module-graph.md` has the rest. <!-- apple_simulator:line -->
+  tests sit under `#if !os(iOS) && !os(watchOS) && !os(tvOS) && !os(visionOS)`. A tvOS or <!-- apple_simulator:line -->
+  visionOS test of code that needs a running app or a scene goes in `HOSTED_SIMULATOR_TESTS` too, <!-- apple_simulator:line -->
+  and runs inside `tools/<platform>:test_host`. `docs/agents/module-graph.md` has the rest. <!-- apple_simulator:line -->
 <!-- wasm:begin -->
 
 ### 32-bit `Int` (WebAssembly)

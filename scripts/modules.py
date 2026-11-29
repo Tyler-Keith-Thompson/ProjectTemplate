@@ -138,6 +138,13 @@ TVOS_SIMULATOR_TESTS = []  # !tvos:line
 #| TVOS_SIMULATOR_TESTS = ["GreetingsTests"]  # tvos:line
 VISIONOS_SIMULATOR_TESTS = []  # !visionos:line
 #| VISIONOS_SIMULATOR_TESTS = ["GreetingsTests"]  # visionos:line
+# Of the test targets in TVOS_SIMULATOR_TESTS and VISIONOS_SIMULATOR_TESTS, those whose tests run
+# inside a host app (tools/<platform>:test_host) rather than hostless: tests of code that needs a
+# running application or a scene (UIApplication.shared, connectedScenes, a window). A hosted run goes
+# through xcodebuild and is slower, so list only what needs it. The device build of a hosted target
+# links a hostless copy of the bundle (`<name><Stem>DeviceBundle`), as a hosted bundle can't be
+# built for a device without a provisioning profile. watchOS tests run hostless.
+HOSTED_SIMULATOR_TESTS = []
 
 # Environment variables a test target's tests read, by test target name: Bazel runs a test with
 # almost none of the caller's environment, so each name listed is handed through to that target's
@@ -707,6 +714,22 @@ def check():
         "and --simulator ship: from the project template's checkout, ./template.py add <project> --ios for "
         "an iOS app, or --simulator for the modules and their tests alone")
     # !simulator:end
+    hostable = set(TVOS_SIMULATOR_TESTS) | set(VISIONOS_SIMULATOR_TESTS)
+    for name in HOSTED_SIMULATOR_TESTS:
+        assert name in hostable, (
+            f"HOSTED_SIMULATOR_TESTS names {name}, which neither TVOS_SIMULATOR_TESTS nor VISIONOS_SIMULATOR_TESTS "
+            "lists: only tvOS and visionOS simulator tests run hosted")
+    for platform, _, table, minimum, os_name in apple_simulator_platforms():
+        if platform == "watchos" or not any(name in HOSTED_SIMULATOR_TESTS for name in table):
+            continue
+        with open(os.path.join(ROOT, "tools", platform, "BUILD.bazel")) as file:
+            host = re.search(r'name = "test_host",.*?minimum_os_version = "([^"]+)"', file.read(), re.S)
+        assert host, (
+            f"HOSTED_SIMULATOR_TESTS runs tests inside tools/{platform}:test_host, which tools/{platform}/BUILD.bazel "
+            f"doesn't define: from the project template's checkout, ./template.py update <project>")
+        assert host.group(1) == minimum, (
+            f"tools/{platform}:test_host's minimum_os_version is {host.group(1)} but "
+            f"{apple_simulator_minimum_name(platform)} is {minimum}: keep the two in step")
     platform_tests = sorted({name for _, _, table, _, _ in apple_simulator_platforms() for name in table})
     if platform_tests:
         with open(os.path.join(ROOT, ".bazelrc")) as file:
@@ -1600,6 +1623,20 @@ def platform_half_bazel(name, deps, srcs, tags, env_attr, platform):
     unit test that runs it in the simulator; and the build of that bundle for devices."""
     bazel_name, stem, _, minimum, os_name = platform
     table_name = apple_simulator_table_name(bazel_name)
+    hosted = name in HOSTED_SIMULATOR_TESTS and bazel_name != "watchos"
+    # A hosted bundle needs a provisioning profile to build for a device, so the device build links
+    # this hostless copy instead.
+    device_bundle = (
+        f"\n# The bundle without its host, which only the device build below builds: a hosted bundle needs a\n"
+        "# provisioning profile to build for a device. `manual`, so nothing else builds it.\n"
+        f"{bazel_name}_unit_test(\n"
+        f'    name = "{name}{stem}DeviceBundle",\n'
+        f'    minimum_os_version = "{minimum}",\n'
+        '    tags = ["manual"],\n'
+        f'    target_compatible_with = ["@platforms//os:{bazel_name}"],\n'
+        f'    deps = [":{name}{stem}Library"],\n'
+        ")\n"
+    ) if hosted else ""
     tags_attr = f"    tags = {tags},\n".replace("'", '"') if tags else ""
     data_attr = '    data = module_resources_data("Resources"),\n' if RESOURCES.get(name) else ""
     return (
@@ -1618,17 +1655,24 @@ def platform_half_bazel(name, deps, srcs, tags, env_attr, platform):
         f'    target_compatible_with = ["@platforms//os:{bazel_name}"],\n'
         f"{bazel_deps(deps, testing=True, ios=True)}"
         ")\n\n"
-        f"# A hostless bundle in the {os_name} simulator, run by tools/{bazel_name}'s runner: rules_apple's own\n"
-        f"# {os_name} runner only fails. `{SIMULATOR_TEST_TAG}` runs one simulator test at a time (.bazelrc).\n"
+        + (f"# A bundle in the {os_name} simulator, inside tools/{bazel_name}'s host app (HOSTED_SIMULATOR_TESTS),\n"
+           f"# run by tools/{bazel_name}'s runner: rules_apple's own {os_name} runner only fails.\n"
+           if hosted else
+           f"# A hostless bundle in the {os_name} simulator, run by tools/{bazel_name}'s runner: rules_apple's own\n"
+           f"# {os_name} runner only fails.\n")
+        + f"# `{SIMULATOR_TEST_TAG}` runs one simulator test at a time (.bazelrc). PRODUCT_MODULE_NAME is the\n"
+        "# runner's, not the tests': the module a --test_filter's Swift Testing suites are matched against.\n"
         f"{bazel_name}_unit_test(\n"
         f'    name = "{name}{stem}Simulator",\n'
+        f'    env = {{"PRODUCT_MODULE_NAME": "{name}"}},\n'
         # The runner hands the simulator only the variables listed here, as rules_apple's does.
         f"{env_attr}"
         f'    size = "{TEST_SIZES.get(name, "medium")}",\n'
         f'    minimum_os_version = "{minimum}",\n'
         f'    runner = "//tools/{bazel_name}:runner",\n'
         "    tags = [\n" + "".join(f'        "{t}",\n' for t in tags + [SIMULATOR_TEST_TAG]) + "    ],\n"
-        "    # The simulator is the Mac's alone, so elsewhere `bazel test //...` skips the bundle.\n"
+        + (f'    test_host = "//tools/{bazel_name}:test_host",\n' if hosted else "")
+        + "    # The simulator is the Mac's alone, so elsewhere `bazel test //...` skips the bundle.\n"
         f"    # {os_name} is the device build's, which builds it for the device below.\n"
         "    target_compatible_with = select({\n"
         '        "@platforms//os:macos": [],\n'
@@ -1636,7 +1680,8 @@ def platform_half_bazel(name, deps, srcs, tags, env_attr, platform):
         '        "//conditions:default": ["@platforms//:incompatible"],\n'
         "    }),\n"
         f'    deps = [":{name}{stem}Library"],\n'
-        ")\n\n"
+        ")\n"
+        f"{device_bundle}\n"
         f"# The same bundle built and linked for {os_name} devices, which no simulator runs: the build is the\n"
         "# test.\n"
         "apple_device_build_test(\n"
@@ -1649,7 +1694,7 @@ def platform_half_bazel(name, deps, srcs, tags, env_attr, platform):
         '        "@platforms//os:macos": [],\n'
         '        "//conditions:default": ["@platforms//:incompatible"],\n'
         "    }),\n"
-        f'    targets = [":{name}{stem}Simulator"],\n'
+        f'    targets = [":{name}{stem}{"DeviceBundle" if hosted else "Simulator"}"],\n'
         ")\n"
     )
 
