@@ -918,19 +918,27 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("      - name: Select Xcode\n", workflow)
         self.assertNotIn("swift-bazel", workflow)
 
-    def test_a_visionos_symbol_graph_takes_the_sdks_deployment_target(self):
+    def test_a_visionos_symbol_graph_takes_visionos_minimum_and_every_platform_graph_its_platform_type(self):
         directory = self.render(self.scratch / "apple-docs-visionos", "--library", "--visionos")
 
         build = (directory / "Sources" / "Greetings" / "BUILD.bazel").read_text()
+        modules = (directory / "scripts" / "modules.py").read_text()
+        docc = (directory / "tools" / "docc.bzl").read_text()
 
         self.assertIn(
             "docc_symbol_graph(\n"
             '    name = "GreetingsVisionOSSymbolGraph",\n'
             '    module = ":Greetings",\n'
             '    platform = "visionos",\n'
+            '    minimum_os_version = "2.0",\n'
             '    tags = ["manual"],\n'
             ")\n", build)
         self.assertNotIn("GreetingsIOSSymbolGraph", build)
+        self.assertIn('    ("visionos", "VisionOS", VISIONOS_MINIMUM),\n', modules)
+        self.assertIn('    "visionos": ("visionos_arm64", "//command_line_option:minimum_os_version"),\n', docc)
+        self.assertIn('    result["//command_line_option:apple_platform_type"] = attr.platform\n', docc)
+        self.assertIn('    outputs = ["//command_line_option:apple_platform_type", "//command_line_option:platforms"] + _MINIMUM_OS_FLAGS,\n', docc)
+        self.assertNotIn("takes no minimum_os_version", docc)
 
     def test_a_mac_only_library_and_a_server_document_the_host_alone_on_linux(self):
         for label, flags in [("host-docs-library", ["--library"]), ("host-docs-server", ["--server", "--simulator"])]:

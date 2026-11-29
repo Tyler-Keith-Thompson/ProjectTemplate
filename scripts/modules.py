@@ -234,13 +234,13 @@ VISIONOS_MINIMUM = "2.0"
 #| # a Mac, each documented module's archive also takes its symbol graph built for each one's devices
 #| # (`<Module><Name>SymbolGraph`, tools/docc.bzl), so API under `#if canImport(UIKit)` or
 #| # `#if os(watchOS)` gets a page. Linux documents the host's API alone. Remove a platform whose
-#| # builds a module can't take. visionOS has no deployment target here: Bazel has no flag for one,
-#| # so its build takes the SDK's.
+#| # builds a module can't take. visionOS's deployment target reaches its build through
+#| # --minimum_os_version, as rules_apple sets it, since Bazel has no --visionos_minimum_os.
 #| DOCS_PLATFORMS = [
 #|     ("ios", "IOS", IOS_MINIMUM),  # simulator:line
 #|     ("watchos", "WatchOS", WATCHOS_MINIMUM),  # watchos:line
 #|     ("tvos", "TVOS", TVOS_MINIMUM),  # tvos:line
-#|     ("visionos", "VisionOS", None),  # visionos:line
+#|     ("visionos", "VisionOS", VISIONOS_MINIMUM),  # visionos:line
 #| ]
 # apple_docs:end
 

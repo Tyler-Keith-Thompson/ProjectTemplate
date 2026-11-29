@@ -375,12 +375,14 @@ docc_site = rule(
 )
 
 # apple_docs:begin
-#| # The device platform each Apple platform's symbol graph is extracted for, and its minimum OS flag
-#| # (Bazel has none for visionOS; its compile takes the SDK's).
+#| # The device platform each Apple platform's symbol graph is extracted for, and its minimum OS flag.
+#| # Bazel has no --visionos_minimum_os; rules_apple sets visionOS's deployment target through
+#| # --minimum_os_version, which the Swift and C++ compiles read, so this does too. Without one the
+#| # compile takes the SDK's, where API deprecated since the project's minimum warns (an error here).
 #| _APPLE_PLATFORMS = {
 #|     "ios": ("ios_arm64", "//command_line_option:ios_minimum_os"),
 #|     "tvos": ("tvos_arm64", "//command_line_option:tvos_minimum_os"),
-#|     "visionos": ("visionos_arm64", None),
+#|     "visionos": ("visionos_arm64", "//command_line_option:minimum_os_version"),
 #|     "watchos": ("watchos_arm64_32", "//command_line_option:watchos_minimum_os"),
 #| }
 #|
@@ -390,6 +392,11 @@ docc_site = rule(
 #|     platform, minimum_os_flag = _APPLE_PLATFORMS[attr.platform]
 #|     result = {flag: settings[flag] for flag in _MINIMUM_OS_FLAGS}
 #|     result["//command_line_option:platforms"] = [str(Label("@build_bazel_apple_support//platforms:" + platform))]
+#|
+#|     # rules_swift_package_manager picks a package's deployment target by the platform type, and
+#|     # sets --minimum_os_version to it, which visionOS's compile reads: left at macos, a package
+#|     # built for visionOS took the Mac's.
+#|     result["//command_line_option:apple_platform_type"] = attr.platform
 #|     if minimum_os_flag and attr.minimum_os_version:
 #|         result[minimum_os_flag] = attr.minimum_os_version
 #|     return result
@@ -398,12 +405,10 @@ docc_site = rule(
 #| _apple_platform = transition(
 #|     implementation = _apple_platform_impl,
 #|     inputs = _MINIMUM_OS_FLAGS,
-#|     outputs = ["//command_line_option:platforms"] + _MINIMUM_OS_FLAGS,
+#|     outputs = ["//command_line_option:apple_platform_type", "//command_line_option:platforms"] + _MINIMUM_OS_FLAGS,
 #| )
 #|
 #| def _docc_symbol_graph_impl(ctx):
-#|     if ctx.attr.minimum_os_version and not _APPLE_PLATFORMS[ctx.attr.platform][1]:
-#|         fail("{} takes no minimum_os_version: Bazel has no flag for one".format(ctx.attr.platform))
 #|     module_name = ctx.attr.module[SwiftInfo].direct_modules[0].name
 #|     return [DoccSymbolGraphInfo(
 #|         platform = ctx.attr.platform,
@@ -425,8 +430,8 @@ docc_site = rule(
 #|             doc = "The platform: `ios`, `watchos`, `tvos` or `visionos`.",
 #|         ),
 #|         "minimum_os_version": attr.string(
-#|             doc = "The deployment target, or empty for the `--<platform>_minimum_os` the build has. " +
-#|                   "visionOS takes none.",
+#|             doc = "The deployment target, or empty for the `--<platform>_minimum_os` the build has " +
+#|                   "(`--minimum_os_version` for visionOS).",
 #|         ),
 #|         "always_include_developer_search_paths": attr.bool(
 #|             default = False,
