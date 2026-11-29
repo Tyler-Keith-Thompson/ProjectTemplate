@@ -1098,15 +1098,22 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"No device on adb and no emulator '{NAME.lower()}' (emulator -list-avds: other)", result.stderr)
 
-    def test_windows_renders_a_swiftpm_job_on_the_swift_release_that_ci_calls(self):
+    def test_windows_renders_a_swiftpm_job_on_the_swift_toolchain_release_that_ci_calls(self):
         directory = self.render(self.scratch / "windows-library", "--library", "--windows", "--trunk")
-        swift = re.search(r'^SWIFT = "([^"]*)"$', (directory / "scripts" / "modules.py").read_text(), re.MULTILINE).group(1)
+        modules = (directory / "scripts" / "modules.py").read_text()
+        floor = re.search(r'^SWIFT = "([^"]*)"$', modules, re.MULTILINE).group(1)
+        swift = re.search(r'^SWIFT_TOOLCHAIN = "([^"]*)"$', modules, re.MULTILINE).group(1)
+        install = f"          swift-version: swift-{swift}-release\n          swift-build: {swift}-RELEASE\n"
 
         workflow = (directory / ".github" / "workflows" / "Windows.yml").read_text()
         ci = (directory / ".github" / "workflows" / "CI.yml").read_text()
 
         self.assertIn("    runs-on: windows-2025\n", workflow)
-        self.assertIn(f"          swift-version: swift-{swift}-release\n          swift-build: {swift}-RELEASE\n", workflow)
+        self.assertEqual(workflow.count(install), 2, workflow)
+        self.assertNotIn(f"swift-{floor}-release", workflow)
+        self.assertIn("      - id: setup-swift\n        uses: compnerd/gha-setup-swift@v0.5.1\n        continue-on-error: true\n",
+                      workflow)
+        self.assertEqual(workflow.count("      - if: steps.setup-swift.outcome == 'failure'\n"), 2, workflow)
         self.assertIn("        run: swift test\n", workflow)
         self.assertIn("  push:\n    branches:\n      - 'windows-check/**'\n  workflow_dispatch:\n  workflow_call:\n", workflow)
         self.assertIn("      - '!main'\n      - '!windows-check/**'\n", ci)
@@ -1210,19 +1217,28 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertNotEqual(found[row].returncode, 0, row)
             self.assertIn(message, found[row].stderr, row)
 
-    def windows_ci(self, directory, *, dirty=False, passes=True):
+    def windows_ci(self, directory, *, dirty=False, passes=True, before="", after="echo 42"):
         """The rendered scripts/windows_ci.py run against stand-in git and gh that log their arguments.
-        Returns the result and the log."""
+        `gh run list` runs `before` until git pushes the check branch, then `after`, with $count the
+        number of lists since the push. Returns the result and the log."""
         rendered = self.render(directory / "project", "--library", "--windows")
-        bin_directory, log = directory / "bin", directory / "log"
+        bin_directory, log, pushed, lists = directory / "bin", directory / "log", directory / "pushed", directory / "lists"
         bin_directory.mkdir(parents=True)
         status = " M Sources/Greetings/Greeting.swift" if dirty else ""
         (bin_directory / "git").write_text(
             f"#!/bin/bash\necho \"git $*\" >> '{log}'\n"
-            f"case \"$1\" in status) echo '{status}' | sed '/^$/d' ;; rev-parse) echo 0123456789abcdef0123 ;; esac\n")
+            f"case \"$1\" in status) echo '{status}' | sed '/^$/d' ;; rev-parse) echo 0123456789abcdef0123 ;; "
+            f"push) touch '{pushed}' ;; esac\n")
         (bin_directory / "gh").write_text(
             f"#!/bin/bash\necho \"gh $*\" >> '{log}'\n"
-            f"case \"$1 $2\" in 'run list') echo 42 ;; 'run watch') exit {0 if passes else 1} ;; 'run view') echo 'failed step log' ;; esac\n")
+            f"case \"$1 $2\" in\n"
+            f"  'run list')\n"
+            f"    if [ ! -e '{pushed}' ]; then {before or ':'}; exit; fi\n"
+            f"    count=$(( $(cat '{lists}' 2>/dev/null || echo 0) + 1 )); echo $count > '{lists}'\n"
+            f"    {after} ;;\n"
+            f"  'run watch') exit {0 if passes else 1} ;;\n"
+            f"  'run view') echo 'failed step log' ;;\n"
+            f"esac\n")
         for tool in ["git", "gh"]:
             (bin_directory / tool).chmod(0o755)
         result = subprocess.run([sys.executable, str(rendered / "scripts" / "windows_ci.py")], capture_output=True, text=True,
@@ -1244,6 +1260,23 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("failed step log", result.stdout)
         self.assertTrue(log.endswith("git push --quiet origin --delete windows-check/0123456789ab\n"), log)
+
+    def test_just_windows_waits_while_gh_run_list_fails_for_a_workflow_github_has_not_registered(self):
+        result, log = self.windows_ci(self.scratch / "windows-ci-unregistered", before="exit 1",
+                                      after="[ $count -eq 1 ] && exit 1; echo 42")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(log.count("gh run list "), 3, log)
+        self.assertIn("gh run watch 42 --exit-status\n", log)
+
+    def test_just_windows_ignores_an_earlier_run_of_the_same_commit(self):
+        result, log = self.windows_ci(self.scratch / "windows-ci-rerun", passes=True, before="echo 41",
+                                      after="[ $count -gt 1 ] && echo 43; echo 41")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("gh run watch 43 --exit-status\n", log)
+        self.assertNotIn("gh run watch 41", log)
+        self.assertEqual(log.count("gh run list "), 3, log)
 
     def test_just_windows_refuses_uncommitted_changes_and_pushes_nothing(self):
         result, log = self.windows_ci(self.scratch / "windows-ci-dirty", dirty=True)

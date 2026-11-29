@@ -25,11 +25,23 @@ jobs:
       # literals and the files tests read.
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
-      # swift.org's Windows toolchain of SWIFT, the release every manifest names.
-      - uses: compnerd/gha-setup-swift@v0.5.1
+      # swift.org's Windows toolchain of SWIFT_TOOLCHAIN, a release of the SWIFT every manifest
+      # names: swift.org publishes point releases alone (swift-6.4-RELEASE is a 404).
+      - id: setup-swift
+        uses: compnerd/gha-setup-swift@v0.5.1
+        continue-on-error: true
         with:
-          swift-version: swift-6.4-release
-          swift-build: 6.4-RELEASE
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
+      # The installer sometimes fails because another install is running on the runner (exit 1618,
+      # ERROR_INSTALL_ALREADY_RUNNING); once more after a minute, and a second failure fails the job.
+      - if: steps.setup-swift.outcome == 'failure'
+        run: Start-Sleep -Seconds 60
+      - if: steps.setup-swift.outcome == 'failure'
+        uses: compnerd/gha-setup-swift@v0.5.1
+        with:
+          swift-version: swift-6.4.3-release
+          swift-build: 6.4.3-RELEASE
       - uses: actions/cache@v6
         with:
           path: .build
