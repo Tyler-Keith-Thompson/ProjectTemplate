@@ -27,6 +27,16 @@ DoccArchiveInfo = provider(
     },
 )
 
+# apple_docs:begin
+#| DoccSymbolGraphInfo = provider(
+#|     doc = "A module's symbol graph for one Apple platform.",
+#|     fields = {
+#|         "platform": "The platform: `ios`, `watchos`, `tvos` or `visionos`.",
+#|         "symbol_graphs": "The directory of the module's symbol graphs for that platform.",
+#|     },
+#| )
+# apple_docs:end
+
 # The flags every `docc convert` gets; they have to agree across archives for `docc merge`.
 _HOSTING_BASE_PATH = "ProjectName"
 _SOURCE_SERVICE_BASE_URL = "https://github.com/Tyler-Keith-Thompson/ProjectName/blob/main"
@@ -196,9 +206,36 @@ rm -rf "$graphs"
     )
     return generated.path, [generated]
 
+# apple_docs:begin
+#| def _gather_symbol_graphs(ctx, module_name, host):
+#|     """The host's symbol graphs and each Apple platform's (`platform_symbol_graphs`), a directory apiece.
+#|
+#|     `docc convert` reads every symbol graph under the directory it is given and unifies a module's
+#|     graphs from several platforms, so each symbol gets one page whichever platforms declare it.
+#|     """
+#|     platforms = [graphs[DoccSymbolGraphInfo] for graphs in ctx.attr.platform_symbol_graphs]
+#|     if not platforms:
+#|         return host
+#|     gathered = ctx.actions.declare_directory(module_name + ".platforms.symbolgraphs")
+#|     ctx.actions.run_shell(
+#|         command = 'set -e; out="$1"; shift; while [ $# -gt 0 ]; do mkdir -p "$out/$1"; cp "$2"/*.json "$out/$1"; shift 2; done',
+#|         arguments = [gathered.path, "host", host.path] + [
+#|             part
+#|             for graphs in platforms
+#|             for part in (graphs.platform, graphs.symbol_graphs.path)
+#|         ],
+#|         inputs = [host] + [graphs.symbol_graphs for graphs in platforms],
+#|         outputs = [gathered],
+#|         mnemonic = "DoccGatherSymbolGraphs",
+#|         progress_message = "Gathering every platform's symbol graphs for " + module_name,
+#|     )
+#|     return gathered
+#|
+# apple_docs:end
 def _docc_archive_impl(ctx):
     module_name = ctx.attr.module[SwiftInfo].direct_modules[0].name
     symbol_graph_dir = _extract_symbol_graph(ctx, module_name)
+    #| symbol_graph_dirs = _gather_symbol_graphs(ctx, module_name, symbol_graph_dir)  # apple_docs:line
 
     catalog = ctx.files.catalog
     catalog_path = _catalog_path(catalog)
@@ -213,7 +250,8 @@ def _docc_archive_impl(ctx):
         args.add(catalog_path)
     args.add("--fallback-display-name", module_name)
     args.add("--fallback-bundle-identifier", module_name)
-    args.add("--additional-symbol-graph-dir", symbol_graph_dir.path)
+    args.add("--additional-symbol-graph-dir", symbol_graph_dir.path)  # !apple_docs:line
+    #| args.add("--additional-symbol-graph-dir", symbol_graph_dirs.path)  # apple_docs:line
     args.add("--output-path", archive.path)
     args.add("--enable-experimental-external-link-support")
     for dependency in dependencies:
@@ -233,7 +271,8 @@ def _docc_archive_impl(ctx):
     ctx.actions.run_shell(
         command = 'output="$(' + docc.command + ' "$@" 2>&1)" || { printf "%s\\n" "$output"; exit 1; }',
         arguments = [args],
-        inputs = depset([symbol_graph_dir] + catalog + dependencies),
+        inputs = depset([symbol_graph_dir] + catalog + dependencies),  # !apple_docs:line
+        #| inputs = depset([symbol_graph_dirs] + catalog + dependencies),  # apple_docs:line
         outputs = [archive],
         env = docc.env,
         execution_requirements = docc.execution_requirements,
@@ -267,6 +306,13 @@ docc_archive = rule(
             doc = "Whether symbol graph extraction searches the developer paths, where Testing is; " +
                   "set it as on the module's swift_library.",
         ),
+        # apple_docs:begin
+        #| "platform_symbol_graphs": attr.label_list(
+        #|     providers = [DoccSymbolGraphInfo],
+        #|     doc = "The module's symbol graphs for other Apple platforms (`docc_symbol_graph`), " +
+        #|           "documented with the host's.",
+        #| ),
+        # apple_docs:end
         "catalog_generator": attr.label(
             allow_single_file = [".py"],
             doc = "A script that adds generated pages to the catalog; see `_generate_catalog`.",
@@ -327,3 +373,72 @@ docc_site = rule(
     },
     toolchains = swift_common.use_toolchain(),
 )
+
+# apple_docs:begin
+#| # The device platform each Apple platform's symbol graph is extracted for, and its minimum OS flag
+#| # (Bazel has none for visionOS; its compile takes the SDK's).
+#| _APPLE_PLATFORMS = {
+#|     "ios": ("ios_arm64", "//command_line_option:ios_minimum_os"),
+#|     "tvos": ("tvos_arm64", "//command_line_option:tvos_minimum_os"),
+#|     "visionos": ("visionos_arm64", None),
+#|     "watchos": ("watchos_arm64_32", "//command_line_option:watchos_minimum_os"),
+#| }
+#|
+#| _MINIMUM_OS_FLAGS = sorted([flag for _, flag in _APPLE_PLATFORMS.values() if flag])
+#|
+#| def _apple_platform_impl(settings, attr):
+#|     platform, minimum_os_flag = _APPLE_PLATFORMS[attr.platform]
+#|     result = {flag: settings[flag] for flag in _MINIMUM_OS_FLAGS}
+#|     result["//command_line_option:platforms"] = [str(Label("@build_bazel_apple_support//platforms:" + platform))]
+#|     if minimum_os_flag and attr.minimum_os_version:
+#|         result[minimum_os_flag] = attr.minimum_os_version
+#|     return result
+#|
+#| # Builds the module, and extracts its symbol graph, for the platform's devices.
+#| _apple_platform = transition(
+#|     implementation = _apple_platform_impl,
+#|     inputs = _MINIMUM_OS_FLAGS,
+#|     outputs = ["//command_line_option:platforms"] + _MINIMUM_OS_FLAGS,
+#| )
+#|
+#| def _docc_symbol_graph_impl(ctx):
+#|     if ctx.attr.minimum_os_version and not _APPLE_PLATFORMS[ctx.attr.platform][1]:
+#|         fail("{} takes no minimum_os_version: Bazel has no flag for one".format(ctx.attr.platform))
+#|     module_name = ctx.attr.module[SwiftInfo].direct_modules[0].name
+#|     return [DoccSymbolGraphInfo(
+#|         platform = ctx.attr.platform,
+#|         symbol_graphs = _extract_symbol_graph(ctx, module_name),
+#|     )]
+#|
+#| docc_symbol_graph = rule(
+#|     implementation = _docc_symbol_graph_impl,
+#|     doc = "Extracts a Swift module's symbol graph for one Apple platform's devices, for `docc_archive`'s `platform_symbol_graphs`.",
+#|     attrs = {
+#|         "module": attr.label(
+#|             mandatory = True,
+#|             providers = [SwiftInfo],
+#|             doc = "The swift_library to document.",
+#|         ),
+#|         "platform": attr.string(
+#|             mandatory = True,
+#|             values = sorted(_APPLE_PLATFORMS),
+#|             doc = "The platform: `ios`, `watchos`, `tvos` or `visionos`.",
+#|         ),
+#|         "minimum_os_version": attr.string(
+#|             doc = "The deployment target, or empty for the `--<platform>_minimum_os` the build has. " +
+#|                   "visionOS takes none.",
+#|         ),
+#|         "always_include_developer_search_paths": attr.bool(
+#|             default = False,
+#|             doc = "As on `docc_archive`.",
+#|         ),
+#|         "_symbol_graph_tool": attr.label(
+#|             default = "//tools:docc_symbol_graph.py",
+#|             allow_single_file = True,
+#|         ),
+#|     },
+#|     cfg = _apple_platform,
+#|     fragments = ["cpp"],
+#|     toolchains = swift_common.use_toolchain(),
+#| )
+# apple_docs:end

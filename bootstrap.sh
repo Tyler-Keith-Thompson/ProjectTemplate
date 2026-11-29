@@ -75,7 +75,8 @@
 # The template is the library type in place. The server, embedded, mcp and app types add
 # templates/<type>/ on top, --views adds templates/views/, --examples templates/examples/, --ios
 # templates/ios/, the app type, --ios and --simulator templates/simulator/, --watchos,
-# --tvos and --visionos templates/<platform>/ and templates/apple_simulator/, --android
+# --tvos and --visionos templates/<platform>/ and templates/apple_simulator/, a library with any of
+# --ios, --simulator and those templates/apple_docs/, --android
 # templates/android/, and CI adds templates/ci/: the GitHub Actions workflows, kept there so
 # the template repository runs none of them. Each optional piece keeps or drops the sections marked
 # for it (.github/docs/working-on-the-template.md, "Optional pieces").
@@ -402,6 +403,14 @@ SIMULATOR=false
 # (tools/apple_simulator), and .bazelrc's one-simulator-test-at-a-time setting.
 APPLE_SIMULATOR=false
 { [ "$WATCHOS" = true ] || [ "$TVOS" = true ] || [ "$VISIONOS" = true ]; } && APPLE_SIMULATOR=true
+# A library that builds for Apple platforms besides the Mac (through any of those options) documents
+# each one's API: every module's DocC archive takes its symbol graph for each platform in
+# DOCS_PLATFORMS (scripts/modules.py) too, so the DocC workflow runs on macOS.
+APPLE_DOCS=false
+[ "$LIBRARY" = true ] && { [ "$SIMULATOR" = true ] || [ "$APPLE_SIMULATOR" = true ]; } && APPLE_DOCS=true
+# Whatever puts the DocC workflow on macOS: SwiftUI views, or other platforms' symbol graphs.
+MACOS_DOCS=false
+{ [ "$VIEWS" = true ] || [ "$APPLE_DOCS" = true ]; } && MACOS_DOCS=true
 
 if [ "$RENDER_ONLY" = false ]; then
     echo "Creating $NAME ($TYPE; benchmarks: $BENCHMARKS, mutation: $MUTATION, fuzz: $FUZZ, differential: $DIFFERENTIAL, wasm: $WASM, explore: $EXPLORE, views: $VIEWS, examples: $EXAMPLES, ios: $IOS, simulator: $SIMULATOR_OPTION, watchos: $WATCHOS, tvos: $TVOS, visionos: $VISIONOS, android: $ANDROID, performance: $PERFORMANCE, fly: $FLY, database: $DATABASE, ci: $CI, trunk: $TRUNK) at $DEST"
@@ -479,6 +488,7 @@ elif [ "$SIMULATOR" = true ]; then
     # visionOS hosts' code isn't needed.
     copy_template templates/apple_simulator --exclude '.DS_Store' --exclude '/tools/apple_simulator/test_host/'
 fi
+[ "$APPLE_DOCS" = true ] && copy_template templates/apple_docs --exclude '.DS_Store'
 if [ "$VIEWS" = true ]; then
     copy_template templates/views --exclude '.DS_Store'
 fi
@@ -538,7 +548,7 @@ done
 #                                                       it stops the render, naming file and line
 #
 # <comment> is #, // or <!--. Blocks nest; a line is kept when every enclosing block is.
-python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "tvos=$TVOS" "visionos=$VISIONOS" "android=$ANDROID" "apple_simulator=$APPLE_SIMULATOR" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "fly=$FLY" \
+python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "tvos=$TVOS" "visionos=$VISIONOS" "android=$ANDROID" "apple_simulator=$APPLE_SIMULATOR" "apple_docs=$APPLE_DOCS" "macos_docs=$MACOS_DOCS" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "fly=$FLY" \
     "database=$DATABASE" "litestream=$LITESTREAM" "ci=$CI" "trunk=$TRUNK" "template=false" <<'PY'
 import pathlib, re, sys
 

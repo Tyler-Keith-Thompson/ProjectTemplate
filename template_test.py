@@ -879,6 +879,74 @@ class TemplateCommandTests(unittest.TestCase):
         for path in ["justfile", "AGENTS.md", ".gitignore", ".bazelignore"]:
             self.assertNotIn(b"android", rendered[path].lower(), path)
 
+    def test_a_library_for_other_apple_platforms_documents_each_ones_symbol_graph_on_macos(self):
+        directory = self.render(self.scratch / "apple-docs-library", "--library", "--simulator", "--watchos")
+
+        build = (directory / "Sources" / "Greetings" / "BUILD.bazel").read_text()
+        modules = (directory / "scripts" / "modules.py").read_text()
+        docc = (directory / "tools" / "docc.bzl").read_text()
+        workflow = (directory / ".github" / "workflows" / "docc.yml").read_text()
+
+        self.assertIn('load("//tools:docc.bzl", "docc_archive", "docc_symbol_graph")\n', build)
+        self.assertIn(
+            "    platform_symbol_graphs = select({\n"
+            '        "@platforms//os:macos": [\n'
+            '            ":GreetingsIOSSymbolGraph",\n'
+            '            ":GreetingsWatchOSSymbolGraph",\n'
+            "        ],\n"
+            '        "//conditions:default": [],\n'
+            "    }),\n", build)
+        self.assertIn(
+            "docc_symbol_graph(\n"
+            '    name = "GreetingsIOSSymbolGraph",\n'
+            '    module = ":Greetings",\n'
+            '    platform = "ios",\n'
+            '    minimum_os_version = "18.0",\n'
+            '    tags = ["manual"],\n'
+            ")\n", build)
+        self.assertIn('    name = "GreetingsWatchOSSymbolGraph",\n', build)
+        self.assertIn(
+            "DOCS_PLATFORMS = [\n"
+            '    ("ios", "IOS", IOS_MINIMUM),\n'
+            '    ("watchos", "WatchOS", WATCHOS_MINIMUM),\n'
+            "]\n", modules)
+        self.assertIn("\ndocc_symbol_graph = rule(\n", docc)
+        self.assertIn('    args.add("--additional-symbol-graph-dir", symbol_graph_dirs.path)\n', docc)
+        self.assertNotIn("#|", docc)
+        self.assertTrue((directory / "tools" / "docc_platforms" / "docc_platforms_test.py").is_file())
+        self.assertIn("    runs-on: macos-26\n", workflow)
+        self.assertIn("      - name: Select Xcode\n", workflow)
+        self.assertNotIn("swift-bazel", workflow)
+
+    def test_a_visionos_symbol_graph_takes_the_sdks_deployment_target(self):
+        directory = self.render(self.scratch / "apple-docs-visionos", "--library", "--visionos")
+
+        build = (directory / "Sources" / "Greetings" / "BUILD.bazel").read_text()
+
+        self.assertIn(
+            "docc_symbol_graph(\n"
+            '    name = "GreetingsVisionOSSymbolGraph",\n'
+            '    module = ":Greetings",\n'
+            '    platform = "visionos",\n'
+            '    tags = ["manual"],\n'
+            ")\n", build)
+        self.assertNotIn("GreetingsIOSSymbolGraph", build)
+
+    def test_a_mac_only_library_and_a_server_document_the_host_alone_on_linux(self):
+        for label, flags in [("host-docs-library", ["--library"]), ("host-docs-server", ["--server", "--simulator"])]:
+            directory = self.render(self.scratch / label, *flags)
+
+            rendered = tree(directory)
+            workflow = rendered[".github/workflows/docc.yml"].decode()
+
+            self.assertFalse([path for path in rendered if path.startswith("tools/docc_platforms/")], label)
+            for path, text in rendered.items():
+                self.assertNotIn(b"platform_symbol_graphs", text, f"{label}: {path}")
+                self.assertNotIn(b"DoccSymbolGraphInfo", text, f"{label}: {path}")
+                self.assertNotIn(b"DOCS_PLATFORMS", text, f"{label}: {path}")
+            self.assertIn("    runs-on: ubuntu-26.04-arm\n    # Swift with Bazel", workflow, label)
+            self.assertNotIn("macos-26", workflow, label)
+
     def test_add_android_to_a_library_gives_a_fresh_render_with_it_plus_the_project_edits(self):
         project = self.project("add-android", {}, "--library")
         self.own_edits(project)

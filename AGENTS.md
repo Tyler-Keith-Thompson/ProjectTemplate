@@ -31,6 +31,7 @@ tools/watchos/                   The watchOS simulator tests' runner (WATCH_SIMU
 tools/tvos/                      The tvOS simulator tests' runner (TVOS_SIMULATOR_TESTS) and the hosted ones' app <!-- tvos:line -->
 tools/visionos/                  The visionOS simulator tests' runner (VISIONOS_SIMULATOR_TESTS) and the hosted ones' app <!-- visionos:line -->
 tools/apple_simulator/           The runner rule those take, the host apps' code, and the rule that builds the tests for devices <!-- apple_simulator:line -->
+tools/docc_platforms/            The DocC rules' test: a UIKit-only type reaches an archive through its iOS symbol graph <!-- apple_docs:line -->
 tools/iphone/                    The scripts `just phone-install` and `just phone-provision` run, and their test <!-- app:line -->
 Sources/GreetingsUI/             GreetingCard, a SwiftUI view of a Greeting for macOS and iOS <!-- views:line -->
 Tests/GreetingsUITests/          Its ViewInspector and snapshot tests, run on the Mac; __Snapshots__ the references <!-- views:line -->
@@ -169,6 +170,11 @@ Every shell command gets a timeout. macOS has no `timeout`; use
 - Run suites through Bazel, not `swift test --filter`.
 - First-party warnings are errors (`tools/swift_rules.bzl`); dependencies build quietly. Fix the
   warning, never suppress it. DocC's are too: `just docs` fails on a link that doesn't resolve.
+- On a Mac, each module's DocC archive also takes its symbol graph for every platform in <!-- apple_docs:line -->
+  `DOCS_PLATFORMS` (`scripts/modules.py`), built for that platform's devices, so code under <!-- apple_docs:line -->
+  `#if canImport(UIKit)` or `#if os(watchOS)` gets a page and links to it resolve. Linux documents <!-- apple_docs:line -->
+  the host's API alone. <!-- apple_docs:line -->
+  That's why the DocC workflow runs on macOS. <!-- apple_docs:line --><!-- ci:line -->
 - CI's Bazel jobs run in the project template's `swift-bazel` image: a new `.bazelversion` or <!-- ci:line -->
   Swift needs a new tag of it (`docs/agents/swift-version.md`). <!-- ci:line -->
 - Exit tests (`#expect(processExitsWith:)`) go in files of their own, apart from the other tests: <!-- wasm:line -->
@@ -501,6 +507,7 @@ Watch for these:
 | A view module, or anything a view draws with | `just test` (lint, view and snapshot tests); `just record-snapshots` if it should look different, then review the images; `just spm-test` <!-- views:line --> |
 | Integer arithmetic that could overflow, or anything platform-conditional | `just wasi-test -c release --targets XTests` (a 32-bit `Int`) <!-- wasm:line --> |
 | Code under `#if os(watchOS)`, `os(tvOS)` or `os(visionOS)`, or `tools/apple_simulator` | `bazel test` the target's `<Target><Stem>Simulator` and `<Target><Stem>Device` (`WATCH_SIMULATOR_TESTS`, `TVOS_SIMULATOR_TESTS`, `VISIONOS_SIMULATOR_TESTS`) <!-- apple_simulator:line --> |
+| Public API under `#if` for a platform, `DOCS_PLATFORMS`, or `tools/docc.bzl` | `just docs` on a Mac, which builds every platform's symbol graph <!-- apple_docs:line --> |
 | `Benchmarks/`, or an API the benchmarks call | `cd Benchmarks && env -u TOOLCHAINS xcrun --toolchain default swift build -c release` <!-- benchmarks:line --> |
 | `Examples/`, or an API the examples call | `just examples-test`, then each `just example-*` the change touches (`just examples` for all) <!-- examples:line --> |
 | `Android/`, `scripts/android.py`, or an API the app calls | `just android-test` (needs the Android SDK and an emulator; say so when they aren't installed) <!-- android:line --> |
