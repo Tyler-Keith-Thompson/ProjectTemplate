@@ -919,7 +919,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn('    args.add("--additional-symbol-graph-dir", symbol_graph_dirs.path)\n', docc)
         self.assertNotIn("#|", docc)
         self.assertTrue((directory / "tools" / "docc_platforms" / "docc_platforms_test.py").is_file())
-        self.assertIn("    runs-on: macos-26\n", workflow)
+        self.assertIn("    runs-on: xcode-27\n", workflow)
         self.assertIn("      - name: Select Xcode\n", workflow)
         self.assertNotIn("swift-bazel", workflow)
 
@@ -958,7 +958,38 @@ class TemplateCommandTests(unittest.TestCase):
                 self.assertNotIn(b"DoccSymbolGraphInfo", text, f"{label}: {path}")
                 self.assertNotIn(b"DOCS_PLATFORMS", text, f"{label}: {path}")
             self.assertIn("    runs-on: ubuntu-26.04-arm\n    # Swift with Bazel", workflow, label)
-            self.assertNotIn("macos-26", workflow, label)
+            self.assertNotIn("xcode-27", workflow, label)
+            self.assertNotIn("Check the toolchain's Swift", workflow, label)
+
+    def test_the_macos_docs_job_runs_where_xcode_has_swift_and_fails_early_below_it(self):
+        found = {}
+        for label, flags in [("swift-check-views", ["--library", "--views"]), ("swift-check-simulator", ["--library", "--simulator"])]:
+            directory = self.render(self.scratch / label, *flags)
+            workflow = (directory / ".github" / "workflows" / "docc.yml").read_text()
+            self.assertIn("    runs-on: xcode-27\n", workflow, label)
+            self.assertIn("      - name: Check the toolchain's Swift\n", workflow, label)
+            self.assertLess(workflow.index("Check the toolchain's Swift"), workflow.index("bazel test //:package_swift_test"), label)
+            script = re.search(r"python3 - <<'PY'\n(.*?)\n *PY\n", workflow, re.DOTALL).group(1)
+            script = "\n".join(line.removeprefix("          ") for line in script.splitlines())
+            for swift in ["6.4.2", "6.3.3", "7.0", None]:
+                tools = self.scratch / label / f"tools-{swift}"
+                tools.mkdir()
+                version = f"Apple Swift version {swift} (swiftlang-1)" if swift else "swift-driver version: 1.0"
+                (tools / "xcrun").write_text(f"#!/bin/bash\necho 'swift-driver version: 1.168.6 {version}'\n")
+                (tools / "xcodebuild").write_text("#!/bin/bash\necho 'Xcode 26.6'\necho 'Build version 17F113'\n")
+                for tool in ["xcrun", "xcodebuild"]:
+                    (tools / tool).chmod(0o755)
+                found[(label, swift)] = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True,
+                                                       env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"})
+
+        for (label, swift), result in found.items():
+            if swift in ("6.4.2", "7.0"):
+                self.assertEqual(result.returncode, 0, f"{label} {swift}: {result.stdout}{result.stderr}")
+                self.assertIn(f"Xcode 26.6: Swift {swift}, SWIFT 6.4", result.stdout)
+            else:
+                self.assertEqual(result.returncode, 1, f"{label} {swift}: {result.stdout}{result.stderr}")
+                installed = swift or "(none in `swift --version`)"
+                self.assertIn(f"::error::Xcode 26.6 has Swift {installed}, below SWIFT 6.4", result.stdout)
 
     def test_add_android_to_a_library_gives_a_fresh_render_with_it_plus_the_project_edits(self):
         project = self.project("add-android", {}, "--library")
