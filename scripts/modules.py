@@ -30,7 +30,8 @@ TEST_SUPPORT = f"{PROJECT}TestSupport"
 # in the tables below refers to a product of one of these. A version written "exact:1.2.3" pins
 # that release, for a package whose later releases resolve differently on different toolchains
 # (Bazel resolves on each machine with its own swift). One written "minor:0.1.3" takes patch
-# releases only, for a 0.x package whose minor releases break its API. One written
+# releases only, for a 0.x package whose minor releases break its API; check() refuses a bare 0.x
+# version, which would take them. One written
 # "range:603.0.0..<605.0.0" admits every release from the first version up to, not including, the
 # second, for a package whose next major releases still work (swift-syntax for a macro, beside a
 # package capped below its newest major). After adding one:
@@ -78,7 +79,7 @@ PACKAGES = [
     # swiftui:begin
     #| # View tests only: view inspection, snapshots, and the issue reporting snapshot failures go
     #| # through (IssueReportingTestSupport routes it to Swift Testing).
-    #| ("viewinspector", "https://github.com/nalexn/ViewInspector", "0.10.5"),
+    #| ("viewinspector", "https://github.com/nalexn/ViewInspector", "minor:0.10.5"),
     #| ("swift-snapshot-testing", "https://github.com/pointfreeco/swift-snapshot-testing", "1.19.7"),
     #| ("swift-custom-dump", "https://github.com/pointfreeco/swift-custom-dump", "exact:1.7.0"),
     #| ("xctest-dynamic-overlay", "https://github.com/pointfreeco/xctest-dynamic-overlay", "1.9.0"),
@@ -802,6 +803,10 @@ def check():
                 "such as range:603.0.0..<605.0.0")
             assert semantic_version(lower) < semantic_version(upper), \
                 f"PACKAGES gives {name} {version!r}, whose lower bound isn't below its upper"
+        # A bare minimum is `from:`, which takes every later 0.x minor release, and those may break the API.
+        assert ":" in version or not version.startswith("0."), (
+            f"PACKAGES gives {name} {version!r}, a 0.x release whose minor releases may break its API: "
+            f"write \"minor:{version}\" for its patch releases, or exact:/range: to say otherwise")
     # wasi:begin
     for name in NON_WASI_PACKAGES:
         assert name in packages, f"NON_WASI_PACKAGES names unknown package {name}"

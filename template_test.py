@@ -2558,6 +2558,46 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, version)
             self.assertIn(f"PACKAGES gives swift-syntax {version!r}", result.stderr)
 
+    def test_a_bare_0x_package_version_is_refused_and_names_the_minor_spelling(self):
+        directory = self.render(self.scratch / "bare-0x", "--library")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        row = '    ("linkersets", "https://github.com/example/LinkerSets", "{}"),\n'
+        uses = original.replace("PACKAGES = [\n", "PACKAGES = [\n" + row.format("0.0.36"), 1) \
+            .replace('("GreetingsTests", ["Greetings", ', '("GreetingsTests", ["Greetings", "linkersets/LinkerSets", ', 1)
+        modules.write_text(uses)
+        expected = ("PACKAGES gives linkersets '0.0.36', a 0.x release whose minor releases may break its API: "
+                    "write \"minor:0.0.36\" for its patch releases, or exact:/range: to say otherwise")
+
+        actual = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertNotEqual(actual.returncode, 0)
+        self.assertIn(expected, actual.stderr)
+
+    def test_minor_exact_and_range_spellings_of_a_0x_version_and_a_bare_1x_version_pass(self):
+        directory = self.render(self.scratch / "bare-0x-accepted", "--library")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        row = '    ("linkersets", "https://github.com/example/LinkerSets", "{}"),\n'
+        uses = original.replace('("GreetingsTests", ["Greetings", ', '("GreetingsTests", ["Greetings", "linkersets/LinkerSets", ', 1)
+        expected = {
+            "minor:0.0.36": '.package(url: "https://github.com/example/LinkerSets", .upToNextMinor(from: "0.0.36")),',
+            "exact:0.0.36": '.package(url: "https://github.com/example/LinkerSets", exact: "0.0.36"),',
+            "range:0.0.36..<0.2.0": '.package(url: "https://github.com/example/LinkerSets", "0.0.36"..<"0.2.0"),',
+            "1.2.3": '.package(url: "https://github.com/example/LinkerSets", from: "1.2.3"),',
+        }
+        actual = {}
+
+        for version in expected:
+            modules.write_text(uses.replace("PACKAGES = [\n", "PACKAGES = [\n" + row.format(version), 1))
+            result = run(sys.executable, "scripts/modules.py", cwd=directory)
+            actual[version] = (result.returncode, result.stderr, (directory / "Package.swift").read_text())
+
+        for version, line in expected.items():
+            status, stderr, manifest = actual[version]
+            self.assertEqual(status, 0, f"{version}: {stderr}")
+            self.assertIn(line, manifest, version)
+
     def test_package_swift_leaves_out_a_package_no_target_uses_with_or_without_ios_modules(self):
         row = '    ("swift-unused", "https://github.com/example/swift-unused", "1.0.0"),\n'
         url = "https://github.com/example/swift-unused"
