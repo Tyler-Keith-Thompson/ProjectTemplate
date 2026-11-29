@@ -341,6 +341,15 @@ TEST_TARGETS = [
     # app:end
 ]
 
+# Executables a test target runs as child processes, by test target name, each by name from
+# EXECUTABLES: {"<Target>": ["<Executable>"]}. Bazel puts each in the target's swift_test's runfiles
+# (`data`) and sets an environment variable named after it to its path there, relative to the
+# directory the test runs in (`env`). SwiftPM builds every executable with the tests
+# (`swift build --build-tests`), into the directory beside the test bundle, so a test that doesn't
+# find the variable looks there. Not for a simulator or speed-reliant target, which can't start a
+# process of the host.
+TEST_EXECUTABLES = {}
+
 # The modules the test-support target depends on (fixtures are usually written against the
 # vocabulary module). Empty is fine.
 TEST_SUPPORT_DEPENDENCIES = []
@@ -852,6 +861,11 @@ def check():
     for name, _, deps in EXECUTABLES:
         for d in deps:
             assert d not in TESTING_MODULES, f"the executable {name} depends on {d}, which imports Testing, a test-only library"
+    for name, launched in TEST_EXECUTABLES.items():
+        assert name in tests, f"TEST_EXECUTABLES names unknown test target {name}"
+        assert not simulator_only(name), f"{name} runs in the simulator alone, which can't start {', '.join(launched)}"
+        for e in launched:
+            assert e in executables, f"TEST_EXECUTABLES gives {name} the unknown executable {e}"
     check_resources(names)
     check_generated_sources(names, tests)
     # embedded:begin
@@ -1605,6 +1619,17 @@ def env_inherit_attr(name):
     return "    env_inherit = [" + ", ".join(f'"{v}"' for v in variables) + "],\n"
 
 
+def test_executables_attrs(name):
+    """The `data` and `env` lines that hand test target `name`'s swift_test the executables it runs
+    (TEST_EXECUTABLES), each found through a variable of its name, or nothing."""
+    executables = TEST_EXECUTABLES.get(name)
+    if not executables:
+        return ""
+    data = ", ".join(f'"//Sources/{e}"' for e in executables)
+    env = "".join(f'        "{e}": "$(rootpath //Sources/{e})",\n' for e in executables)
+    return f"    data = [{data}],\n    env = {{\n{env}    }},\n"
+
+
 def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environment=None, platforms=()):
     """One test module: its library, the swift_test that `bazel test` runs, and the Xcode bundle; with
     `simulator`, the ios_unit_test that runs the same library in the simulator too (SIMULATOR_TESTS);
@@ -1646,6 +1671,7 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
         "swift_test(\n"
         f'    name = "{name}",\n'
         f"{env_attr}"
+        f"{test_executables_attrs(name)}"
         f'    size = "{size}",\n'
         f"{tags_attr}"
         f"{compatible_attr}"

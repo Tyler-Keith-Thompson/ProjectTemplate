@@ -186,7 +186,10 @@ def source_dirs(bundles):
     # Compiler plugins (MACROS) are built from their sources like modules.
     deps = {name: d for name, _, _, d in TABLE["MODULES"] + TABLE["MACROS"]}
     deps[TEST_SUPPORT] = TABLE["TEST_SUPPORT_DEPENDENCIES"]
-    tests = dict(TABLE["TEST_TARGETS"])
+    # The executables a bundle runs as child processes (TEST_EXECUTABLES) are built with it, beside
+    # the bundle, where its tests look for them; they link the mutated modules too.
+    deps.update({name: d for name, _, d in TABLE["EXECUTABLES"]})
+    tests = {b: d + TABLE.get("TEST_EXECUTABLES", {}).get(b, []) for b, d in TABLE["TEST_TARGETS"]}
     # A performance bundle's sources are in Performance/ under its module's test directory.
     home = {b: b for b in tests}
     for b in TABLE["PERFORMANCE_TESTS"]:
@@ -337,6 +340,13 @@ def sync_coverage_workspace(module, bundles):
                                   rf'\1, linkerSettings: [{LINK_PROFILE}]),\n', manifest, count=1)
         if not found:
             sys.exit(f"No test target {b} in Package.swift")
+    # An executable a bundle runs (TEST_EXECUTABLES) links the instrumented module too, and writes
+    # counts of its own, which count as the test's.
+    for e in sorted({e for b in bundles for e in TABLE.get("TEST_EXECUTABLES", {}).get(b, [])}):
+        manifest, found = re.subn(rf'(\.executableTarget\(name: "{e}",.*?)\),\n',
+                                  rf'\1, linkerSettings: [{LINK_PROFILE}]),\n', manifest, count=1)
+        if not found:
+            sys.exit(f"No executable {e} in Package.swift")
     write_if_changed(os.path.join(COVERAGE_WORK, "Package.swift"), manifest)
 
 

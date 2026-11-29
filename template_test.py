@@ -1589,6 +1589,88 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("the tvOS 27.2 simulator runtime", result.stderr)
         self.assertIn("xcodebuild -downloadPlatform tvOS", result.stderr)
 
+    def test_a_test_target_in_test_executables_gets_each_executable_in_its_runfiles_and_environment(self):
+        directory = self.render(self.scratch / "test-executables", "--library")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text()
+                           .replace("EXECUTABLES = [\n", 'EXECUTABLES = [\n    ("Greeter", "Greets.", ["Greetings"]),\n    ("Waver", "Waves.", ["Greetings"]),\n', 1)
+                           .replace("TEST_EXECUTABLES = {}", 'TEST_EXECUTABLES = {"GreetingsTests": ["Greeter", "Waver"]}', 1))
+        for executable in ("Greeter", "Waver"):
+            (directory / "Sources" / executable).mkdir()
+            (directory / "Sources" / executable / "main.swift").write_text("import Greetings\n")
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
+        test = build.split("swift_test(\n")[1].split("\n)\n")[0]
+        self.assertIn('    data = ["//Sources/Greeter", "//Sources/Waver"],\n', test)
+        self.assertIn('    env = {\n        "Greeter": "$(rootpath //Sources/Greeter)",\n'
+                      '        "Waver": "$(rootpath //Sources/Waver)",\n    },\n', test)
+        library = build.split("swift_library(\n")[1].split("\n)\n")[0]
+        self.assertNotIn("Sources/Greeter", library)
+        umbrella = (directory / "Tests" / f"{NAME}Tests" / "BUILD.bazel").read_text()
+        self.assertNotIn("rootpath", umbrella)
+
+    def test_check_refuses_test_executables_for_an_unknown_target_an_unknown_executable_or_a_simulator_only_target(self):
+        directory = self.render(self.scratch / "test-executables-refusals", "--library", "--ios")
+        modules = directory / "scripts" / "modules.py"
+        original = (modules.read_text()
+                    .replace("EXECUTABLES = [\n", 'EXECUTABLES = [\n    ("Greeter", "Greets.", ["Greetings"]),\n', 1)
+                    .replace("IOS_MODULES = []", 'IOS_MODULES = ["Screens"]', 1)
+                    .replace("MODULES = [\n", 'MODULES = [\n    ("Screens", "App", "Screens.", ["Greetings"]),\n', 1)
+                    .replace("TEST_TARGETS = [\n", 'TEST_TARGETS = [\n    ("ScreensTests", ["Screens"]),\n', 1))
+        for path in ("Sources/Greeter/main.swift", "Sources/Screens/Screens.swift", "Tests/ScreensTests/ScreensTests.swift"):
+            (directory / path).parent.mkdir(parents=True, exist_ok=True)
+            (directory / path).write_text("import Foundation\n")
+        cases = [
+            ('{"MissingTests": ["Greeter"]}', "TEST_EXECUTABLES names unknown test target MissingTests"),
+            ('{"GreetingsTests": ["Missing"]}', "TEST_EXECUTABLES gives GreetingsTests the unknown executable Missing"),
+            ('{"ScreensTests": ["Greeter"]}', "ScreensTests runs in the simulator alone, which can't start Greeter"),
+        ]
+        for table, expected_message in cases:
+            modules.write_text(original.replace("TEST_EXECUTABLES = {}", f"TEST_EXECUTABLES = {table}", 1))
+
+            result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+            self.assertNotEqual(result.returncode, 0, table)
+            self.assertIn(expected_message, result.stderr)
+
+    def test_mutate_builds_a_bundles_executables_and_links_them_with_the_profile_runtime_for_coverage(self):
+        directory = self.render(self.scratch / "mutate-test-executables", "--library", "--mutation")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text()
+                           .replace("EXECUTABLES = [\n", 'EXECUTABLES = [\n    ("Greeter", "Greets.", ["Greetings"]),\n    ("Unused", "Unused.", []),\n', 1)
+                           .replace("TEST_EXECUTABLES = {}", 'TEST_EXECUTABLES = {"GreetingsTests": ["Greeter"]}', 1))
+        for executable in ("Greeter", "Unused"):
+            (directory / "Sources" / executable).mkdir()
+            (directory / "Sources" / executable / "main.swift").write_text("import Greetings\n")
+        self.assertEqual(run(sys.executable, "scripts/modules.py", cwd=directory).returncode, 0)
+        git("init", "-q", "-b", "main", cwd=directory)
+        git("add", "-A", cwd=directory)
+        work = self.scratch / "mutate-test-executables-work"
+        script = (
+            "import runpy, sys\n"
+            "sys.argv = ['scripts/mutate.py', 'Greetings']\n"
+            "mutate = runpy.run_path('scripts/mutate.py', run_name='mutate')\n"
+            "print(mutate['source_dirs'](['GreetingsTests']))\n"
+            "mutate['sync_workspace'](['Greetings'], ['GreetingsTests'])\n"
+            "mutate['sync_coverage_workspace']('Greetings', ['GreetingsTests'])\n"
+            "print(mutate['COVERAGE_WORK'])\n"
+        )
+
+        result = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True,
+                                env={**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work)})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dirs, coverage = result.stdout.splitlines()
+        self.assertIn("'Sources/Greeter'", dirs)
+        self.assertNotIn("'Sources/Unused'", dirs)
+        manifest = (pathlib.Path(coverage) / "Package.swift").read_text()
+        greeter = [line for line in manifest.splitlines() if '.executableTarget(name: "Greeter"' in line][0]
+        self.assertIn('linkerSettings: [.unsafeFlags(["-profile-generate"])]', greeter)
+        self.assertNotIn('.executableTarget(name: "Unused"', manifest)
+
     def test_check_refuses_a_simulator_only_test_target_in_performance_tests(self):
         directory = self.render(self.scratch / "simulator-only-performance", "--library", "--ios")
         modules = directory / "scripts" / "modules.py"
@@ -2195,6 +2277,40 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertNotEqual(actual.returncode, 0)
         self.assertIn("defines MACROS more than once", actual.stderr)
         self.assertEqual((project / "tools" / "macros.bzl").read_bytes(), generated)
+
+    def test_update_keeps_the_projects_rows_where_the_template_adds_the_same_table_empty_in_the_same_place(self):
+        # The template before it had MACROS: the stock file without its assignment.
+        modules = self.template / "scripts" / "modules.py"
+        stock = modules.read_text()
+        git("checkout", "-q", "-b", "before-macros-in-place", cwd=self.template)
+        modules.write_text(stock.replace("MACROS = []\n", "", 1))
+        git("commit", "-q", "-am", "before MACROS", cwd=self.template)
+        before = git("rev-parse", "HEAD", cwd=self.template)
+        result = run("bash", str(self.template / "bootstrap.sh"), "--render-only", "--library", NAME,
+                     str(self.scratch / "ported-macros"), cwd=self.scratch)
+        git("checkout", "-q", "main", cwd=self.template)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # A project that ported the table where the template later puts it, with a row of its own.
+        project = self.scratch / "ported-macros"
+        (project / ".template.json").write_text(json.dumps({"commit": before, "name": NAME, "type": "library"}) + "\n")
+        project_modules = project / "scripts" / "modules.py"
+        current = self.scratch / "ported-macros-current"
+        result = run("bash", str(self.template / "bootstrap.sh"), "--render-only", "--library", NAME, str(current),
+                     cwd=self.scratch)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        own_row = 'MACROS = [("DemoMacrosPlugin", "Macros", "Expands #demo.", [])]\n'
+        expected = (current / "scripts" / "modules.py").read_text().replace("MACROS = []\n", own_row, 1)
+        project_modules.write_text(expected)
+        git("init", "-q", "-b", "main", cwd=project)
+        git("add", "-A", cwd=project)
+        git("commit", "-q", "-m", "project", cwd=project)
+
+        result = self.template_py("update", str(project), "--to", self.commit)
+
+        self.assertNotIn("CONFLICTS:", result.stdout)
+        self.assertIn("scripts/modules.py: MACROS (this project's rows, over the template's new empty table)", result.stdout)
+        actual = project_modules.read_text()
+        self.assertEqual(actual, expected)
 
     def test_bootstrap_leaves_out_what_git_ignores_in_the_template_and_keeps_untracked_files(self):
         # Another tool's state, ignored only by this checkout's own exclude file: a nested template

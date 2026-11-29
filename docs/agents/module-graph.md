@@ -96,6 +96,13 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   adding one.
 - Add an executable: a row in `EXECUTABLES` (name, description, dependencies). It holds only
   `@main`; its code lives in a module, where tests reach it.
+- Run an executable from a test (one that starts a child process, sends it a signal and reads its
+  output): the test target's name and the executables in `TEST_EXECUTABLES`
+  (`{"<Target>Tests": ["<Executable>"]}`), then `just modules`. Bazel puts each in the target's
+  swift_test runfiles (`data`) and sets a variable named after it to its path there (`env`);
+  SwiftPM and `just mutate` build it beside the test bundle, where a test that finds no variable
+  looks. The child inherits the mutant's switch, so `just mutate` reaches the code it runs.
+  `check()` refuses a name that isn't a test target or an executable, and a simulator-only target.
 - Add an example module (a demo app's views, a sample server's routes): a row in `MODULES` and its
   name in `EXAMPLE_MODULES`, then `just modules`. It builds and tests like any module, but has no
   library product, umbrella import or DocC archive, so neither it nor its dependencies ship. Only

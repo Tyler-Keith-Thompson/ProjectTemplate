@@ -10,8 +10,10 @@
       Merge the template's changes since the project's stamp into PROJECT. The template is rendered
       at the stamped commit and at REVISION (default HEAD) with the project's name and options, and
       every file that changed between the two is merged three ways into the project with
-      `git merge-file`. Conflicts are left marked in the files; the files scripts/modules.py
-      generates are regenerated instead of merged. Nothing is committed. PROJECT must be a git
+      `git merge-file`. Where the project already filled a table that the template adds empty at
+      the same place, the merge keeps the project's rows. Other conflicts are left marked in the
+      files; the files scripts/modules.py generates are regenerated instead of merged. Nothing is
+      committed. PROJECT must be a git
       checkout with no uncommitted changes, so `git diff` shows exactly what the update did. When
       PROJECT holds a file only an option renders (Fuzz/, say) and its stamp has that option off,
       a note names the option and the `stamp` or `add` command that records it (for an option newer
@@ -399,11 +401,43 @@ def merge(project, base, new, base_label, new_label):
             capture_output=True, text=True)
         if result.returncode < 0 or result.returncode > 127:
             sys.exit(f"git merge-file failed on {relative}:\n{result.stderr.strip()}")
-        report["conflicted" if result.returncode > 0 else "merged"].append(relative)
-        if result.returncode == 0:
+        conflicts = result.returncode
+        if conflicts > 0:
+            text, kept = keep_filled_tables(current.read_text())
+            if kept:
+                current.write_text(text)
+                report["kept"].extend(f"{relative}: {name} (this project's rows, over the template's new empty table)"
+                                      for name in kept)
+                conflicts = len(re.findall(r"^<<<<<<< ", text, re.M))
+        report["conflicted" if conflicts > 0 else "merged"].append(relative)
+        if conflicts == 0:
             report["duplicated"].extend(f"{relative}: {line.strip()}"
                                         for line in duplicated_lines(before, theirs.read_text(), current.read_text()))
     return report
+
+
+# A conflict where the project's side assigns a table (its own copy, ported from the template's
+# change before the update) and the template's side assigns the same table empty, with nothing
+# from the base: the template's default holds no rows, so the project's copy is the answer.
+FILLED_TABLE = re.compile(
+    r"^<<<<<<< project\n"
+    r"((\w+) = [^\n]*\n(?:(?!=======\n|<<<<<<< |\|\|\|\|\|\|\| |>>>>>>> )[^\n]*\n)*)"
+    r"(?:\|\|\|\|\|\|\| [^\n]*\n)?"
+    r"=======\n"
+    r"\2 = (?:\{\}|\[\])\n"
+    r">>>>>>> [^\n]*\n",
+    re.M)
+
+
+def keep_filled_tables(text):
+    """`text` with every FILLED_TABLE conflict resolved to the project's side, and the tables' names."""
+    kept = []
+
+    def project_side(match):
+        kept.append(match[2])
+        return match[1]
+
+    return FILLED_TABLE.sub(project_side, text), kept
 
 
 def removed_directory(project, base_files, relative):
