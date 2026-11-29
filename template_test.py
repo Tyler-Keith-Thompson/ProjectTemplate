@@ -1998,8 +1998,8 @@ class TemplateCommandTests(unittest.TestCase):
                            .replace("EXPERIMENTAL_FEATURES = {}", 'EXPERIMENTAL_FEATURES = {"Greetings": ["Extern"]}', 1)
                            .replace("UPCOMING_FEATURES = {}", 'UPCOMING_FEATURES = {"GreetingsTests": ["ExistentialAny"]}', 1)
                            .replace("PERFORMANCE_TESTS = [\n", 'PERFORMANCE_TESTS = [\n    "GreetingsTests",\n', 1)
-                           .replace('    # ("mockable", "https://github.com/Kolos65/Mockable", "0.6.4"),',
-                                    '    ("mockable", "https://github.com/Kolos65/Mockable", "0.6.4"),', 1)
+                           .replace('    # ("mockable", "https://github.com/Kolos65/Mockable", "minor:0.6.4"),',
+                                    '    ("mockable", "https://github.com/Kolos65/Mockable", "minor:0.6.4"),', 1)
                            .replace('"Greetings", "Example", "Greeting: a greeting composed from a name and modifiers. Replace with the first real module.", []',
                                     '"Greetings", "Example", "Greeting: a greeting composed from a name and modifiers. Replace with the first real module.", ["mockable/Mockable"]', 1))
         expected_module = ', swiftSettings: [.define("MOCKING", .when(configuration: .debug)), .enableExperimentalFeature("Extern")]),'

@@ -40,10 +40,10 @@ PACKAGES = [
     # Tests only: property checks with shrinking, for Swift Testing.
     ("swift-property-based", "https://github.com/x-sheep/swift-property-based", "2.0.1"),
     # Tests only: seeded generators and draws that reproduce on every platform.
-    ("swiftprng", "https://github.com/Tyler-Keith-Thompson/SwiftPRNG", "0.0.1"),
+    ("swiftprng", "https://github.com/Tyler-Keith-Thompson/SwiftPRNG", "minor:0.0.1"),
     # Mocks generated from protocols (`@Mockable`). Uncomment when a module first needs one; see
     # MOCKING below.
-    # ("mockable", "https://github.com/Kolos65/Mockable", "0.6.4"),
+    # ("mockable", "https://github.com/Kolos65/Mockable", "minor:0.6.4"),
     # server:begin
     #| # The HTTP server, and VaporTesting for its tests.
     #| ("vapor", "https://github.com/vapor/vapor", "4.122.3"),
@@ -55,7 +55,7 @@ PACKAGES = [
     # server:end
     # mcp:begin
     #| # The Model Context Protocol: servers, transports and, for tests, an in-memory client.
-    #| ("swift-sdk", "https://github.com/modelcontextprotocol/swift-sdk", "0.12.1"),
+    #| ("swift-sdk", "https://github.com/modelcontextprotocol/swift-sdk", "minor:0.12.1"),
     #| # The executable's command line.
     #| ("swift-argument-parser", "https://github.com/apple/swift-argument-parser", "1.8.2"),
     # mcp:end
@@ -64,7 +64,7 @@ PACKAGES = [
     #| ("dependencyinjection", "https://github.com/Tyler-Keith-Thompson/DependencyInjection", "1.0.16"),
     #| # Async work as composable units (`DeferredTask`) and Combine-style operators.
     #| ("afluent", "https://github.com/Tyler-Keith-Thompson/Afluent", "1.1.26"),
-    #| ("mockable", "https://github.com/Kolos65/Mockable", "0.6.4"),
+    #| ("mockable", "https://github.com/Kolos65/Mockable", "minor:0.6.4"),
     #| # `debounce` for the search field.
     #| ("swift-async-algorithms", "https://github.com/apple/swift-async-algorithms", "1.1.7"),
     #| # Clocks a test advances by hand (`TestClock`); pinned, as later releases resolve differently.
