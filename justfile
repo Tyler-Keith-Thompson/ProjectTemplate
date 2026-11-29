@@ -239,6 +239,16 @@ example-watchos:
     {{BAZEL}} build //Examples/Apps/ExampleApp:WatchExample
 # examples:end
 
+# android:begin
+[doc('Build the Android app (Android/): the library with the Swift SDK for Android, then the debug APK through Gradle')]
+android:
+    python3 -u {{PROJECT_ROOT}}/scripts/android.py build
+
+[doc("Run the Android app's instrumented tests on the one device adb lists, else on an emulator it boots without a window (--avd, default the project's name in lowercase)")]
+android-test *args="":
+    python3 -u {{PROJECT_ROOT}}/scripts/android.py test {{args}}
+# android:end
+
 # explore:begin
 [doc('Build the browser explorer (Explore/) as size-optimized release WebAssembly into Explore/dist; EXPLORE_XCODE=/Applications/Xcode-<older>.app if the toolchain crashes on a newer SDK')]
 explore:

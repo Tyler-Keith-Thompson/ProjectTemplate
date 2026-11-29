@@ -41,6 +41,10 @@
 #                           for its devices (tools/<platform> and tools/apple_simulator;
 #                           WATCH_SIMULATOR_TESTS, TVOS_SIMULATOR_TESTS, VISIONOS_SIMULATOR_TESTS
 #                           in scripts/modules.py), which the Greetings tests start in.
+#   --android               Library only: an Android app (Android/), a Gradle and Kotlin shell over
+#                           the library built with the Swift SDK for Android and called through
+#                           JNI, with instrumented tests on an emulator (`just android`,
+#                           `just android-test`).
 #   --performance           Library or server: the error convention of a high-performance library.
 #                           Plain spellings trap on a precondition failure and `checked:` spellings
 #                           throw, with exit tests for every trap and AGENTS.md's Performance
@@ -62,7 +66,7 @@
 #                           workflows run in Linux containers, and its tests need a Mac.
 #   --no-benchmarks, --no-mutation, --no-fuzz,
 #                           --no-differential, --no-wasm, --no-explore, --no-views, --no-examples, --no-ios, --no-simulator,
-#                           --no-watchos, --no-tvos, --no-visionos, --no-performance, --no-fly,
+#                           --no-watchos, --no-tvos, --no-visionos, --no-android, --no-performance, --no-fly,
 #                           --no-database, --no-trunk
 #   --yes, -y               Ask nothing.
 #   --render-only           Copy, rename and keep or drop the optional sections, then stop: no
@@ -71,7 +75,8 @@
 # The template is the library type in place. The server, embedded, mcp and app types add
 # templates/<type>/ on top, --views adds templates/views/, --examples templates/examples/, --ios
 # templates/ios/, the app type, --ios and --simulator templates/simulator/, --watchos,
-# --tvos and --visionos templates/<platform>/ and templates/apple_simulator/, and CI adds templates/ci/: the GitHub Actions workflows, kept there so
+# --tvos and --visionos templates/<platform>/ and templates/apple_simulator/, --android
+# templates/android/, and CI adds templates/ci/: the GitHub Actions workflows, kept there so
 # the template repository runs none of them. Each optional piece keeps or drops the sections marked
 # for it (.github/docs/working-on-the-template.md, "Optional pieces").
 set -euo pipefail
@@ -93,6 +98,7 @@ EXAMPLES=""
 IOS=""
 SIMULATOR_OPTION=""
 WATCHOS=""
+ANDROID=""
 TVOS=""
 VISIONOS=""
 PERFORMANCE=""
@@ -134,6 +140,8 @@ while [ $# -gt 0 ]; do
         --no-simulator) SIMULATOR_OPTION=false ;;
         --watchos) WATCHOS=true ;;
         --no-watchos) WATCHOS=false ;;
+        --android) ANDROID=true ;;
+        --no-android) ANDROID=false ;;
         --tvos) TVOS=true ;;
         --no-tvos) TVOS=false ;;
         --visionos) VISIONOS=true ;;
@@ -238,6 +246,10 @@ if [ "$TYPE" != library ] && [ "$VIEWS" = true ]; then
 fi
 if [ "$TYPE" != library ] && [ "$EXAMPLES" = true ]; then
     echo "--examples applies to the library type only" >&2
+    exit 1
+fi
+if [ "$TYPE" != library ] && [ "$ANDROID" = true ]; then
+    echo "--android applies to the library type only (the others are Apple apps, servers or firmware)" >&2
     exit 1
 fi
 for option in "watchos:$WATCHOS" "tvos:$TVOS" "visionos:$VISIONOS"; do
@@ -346,6 +358,7 @@ else
     WATCHOS="$(ask_unset "$WATCHOS" "Tests in the watchOS simulator, and a build for watchOS devices?")"
     TVOS="$(ask_unset "$TVOS" "Tests in the tvOS simulator, and a build for tvOS devices?")"
     VISIONOS="$(ask_unset "$VISIONOS" "Tests in the visionOS simulator, and a build for visionOS devices?")"
+    ANDROID="$(ask_unset "$ANDROID" "An Android app over the library (Swift SDK for Android, Gradle), with emulator tests?")"
     ask_performance
 fi
 # Only the library and server types take --simulator and --performance; elsewhere the type decides.
@@ -355,6 +368,7 @@ fi
 [ -n "$WATCHOS" ] || WATCHOS=false
 [ -n "$TVOS" ] || TVOS=false
 [ -n "$VISIONOS" ] || VISIONOS=false
+[ -n "$ANDROID" ] || ANDROID=false
 BENCHMARKS="$(ask_unset "$BENCHMARKS" "Benchmarks package?")"
 MUTATION="$(ask_unset "$MUTATION" "Mutation testing?")"
 FUZZ="$(ask_unset "$FUZZ" "Fuzzing with libFuzzer?")"
@@ -390,7 +404,7 @@ APPLE_SIMULATOR=false
 { [ "$WATCHOS" = true ] || [ "$TVOS" = true ] || [ "$VISIONOS" = true ]; } && APPLE_SIMULATOR=true
 
 if [ "$RENDER_ONLY" = false ]; then
-    echo "Creating $NAME ($TYPE; benchmarks: $BENCHMARKS, mutation: $MUTATION, fuzz: $FUZZ, differential: $DIFFERENTIAL, wasm: $WASM, explore: $EXPLORE, views: $VIEWS, examples: $EXAMPLES, ios: $IOS, simulator: $SIMULATOR_OPTION, watchos: $WATCHOS, tvos: $TVOS, visionos: $VISIONOS, performance: $PERFORMANCE, fly: $FLY, database: $DATABASE, ci: $CI, trunk: $TRUNK) at $DEST"
+    echo "Creating $NAME ($TYPE; benchmarks: $BENCHMARKS, mutation: $MUTATION, fuzz: $FUZZ, differential: $DIFFERENTIAL, wasm: $WASM, explore: $EXPLORE, views: $VIEWS, examples: $EXAMPLES, ios: $IOS, simulator: $SIMULATOR_OPTION, watchos: $WATCHOS, tvos: $TVOS, visionos: $VISIONOS, android: $ANDROID, performance: $PERFORMANCE, fly: $FLY, database: $DATABASE, ci: $CI, trunk: $TRUNK) at $DEST"
 fi
 
 mkdir -p "$DEST"
@@ -457,6 +471,7 @@ fi
 [ "$WATCHOS" = true ] && copy_template templates/watchos --exclude '.DS_Store'
 [ "$TVOS" = true ] && copy_template templates/tvos --exclude '.DS_Store'
 [ "$VISIONOS" = true ] && copy_template templates/visionos --exclude '.DS_Store'
+[ "$ANDROID" = true ] && copy_template templates/android --exclude '.DS_Store'
 if [ "$APPLE_SIMULATOR" = true ]; then
     copy_template templates/apple_simulator --exclude '.DS_Store'
 elif [ "$SIMULATOR" = true ]; then
@@ -498,8 +513,9 @@ remove_unless "$CI" .github
 remove_unless "$TRUNK" .trunk
 
 # Paths first, deepest first, so a renamed directory's children are already renamed.
-find "$DEST" -depth -name '*ProjectName*' -not -path "$DEST/.git/*" | while IFS= read -r path; do
-    mv "$path" "$(dirname "$path")/$(basename "$path" | sed "s/ProjectName/$NAME/g")"
+# The lowercase name is a Kotlin package's directory (Android/app/src/main/kotlin/com/example/projectname).
+find "$DEST" -depth \( -name '*ProjectName*' -o -name '*projectname*' \) -not -path "$DEST/.git/*" | while IFS= read -r path; do
+    mv "$path" "$(dirname "$path")/$(basename "$path" | sed -e "s/ProjectName/$NAME/g" -e "s/projectname/$LOWER/g")"
 done
 
 # Then file contents (text files only).
@@ -522,7 +538,7 @@ done
 #                                                       it stops the render, naming file and line
 #
 # <comment> is #, // or <!--. Blocks nest; a line is kept when every enclosing block is.
-python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "tvos=$TVOS" "visionos=$VISIONOS" "apple_simulator=$APPLE_SIMULATOR" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "fly=$FLY" \
+python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "tvos=$TVOS" "visionos=$VISIONOS" "android=$ANDROID" "apple_simulator=$APPLE_SIMULATOR" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "fly=$FLY" \
     "database=$DATABASE" "litestream=$LITESTREAM" "ci=$CI" "trunk=$TRUNK" "template=false" <<'PY'
 import pathlib, re, sys
 
@@ -616,14 +632,14 @@ if COMMIT="$(git -C "$TEMPLATE" rev-parse --verify HEAD 2>/dev/null)"; then
         MODIFIED=true
         echo "Note: the template has uncommitted changes, so the stamp in .template.json is approximate." >&2
     fi
-    python3 - "$DEST/.template.json" "$COMMIT" "$NAME" "$TYPE" "$BENCHMARKS" "$MUTATION" "$FUZZ" "$DIFFERENTIAL" "$WASM" "$EXPLORE" "$VIEWS" "$EXAMPLES" "$IOS" "$SIMULATOR_OPTION" "$WATCHOS" "$TVOS" "$VISIONOS" "$PERFORMANCE" "$FLY" "$DATABASE" "$CI" "$TRUNK" "$MODIFIED" <<'PY'
+    python3 - "$DEST/.template.json" "$COMMIT" "$NAME" "$TYPE" "$BENCHMARKS" "$MUTATION" "$FUZZ" "$DIFFERENTIAL" "$WASM" "$EXPLORE" "$VIEWS" "$EXAMPLES" "$IOS" "$SIMULATOR_OPTION" "$WATCHOS" "$TVOS" "$VISIONOS" "$ANDROID" "$PERFORMANCE" "$FLY" "$DATABASE" "$CI" "$TRUNK" "$MODIFIED" <<'PY'
 import json, sys
 
-path, commit, name, kind, benchmarks, mutation, fuzz, differential, wasm, explore, views, examples, ios, simulator, watchos, tvos, visionos, performance, fly, database, ci, trunk, modified = sys.argv[1:]
+path, commit, name, kind, benchmarks, mutation, fuzz, differential, wasm, explore, views, examples, ios, simulator, watchos, tvos, visionos, android, performance, fly, database, ci, trunk, modified = sys.argv[1:]
 stamp = {"commit": commit, "name": name, "type": kind, "benchmarks": benchmarks == "true",
          "mutation": mutation == "true", "fuzz": fuzz == "true",
          "differential": differential == "true", "wasm": wasm == "true",
-         "explore": explore == "true", "views": views == "true", "examples": examples == "true", "ios": ios == "true", "simulator": simulator == "true", "watchos": watchos == "true", "tvos": tvos == "true", "visionos": visionos == "true", "performance": performance == "true", "fly": fly == "true", "database": database == "true",
+         "explore": explore == "true", "views": views == "true", "examples": examples == "true", "ios": ios == "true", "simulator": simulator == "true", "watchos": watchos == "true", "tvos": tvos == "true", "visionos": visionos == "true", "android": android == "true", "performance": performance == "true", "fly": fly == "true", "database": database == "true",
          "ci": ci == "true", "trunk": trunk == "true"}
 if modified == "true":
     stamp["modified"] = True

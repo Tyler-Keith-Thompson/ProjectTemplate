@@ -841,6 +841,151 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn(b'WATCH_SIMULATOR_TESTS = ["GreetingsTests"]', actual["scripts/modules.py"])
         self.assertTrue(json.loads((project / ".template.json").read_text())["watchos"])
 
+    def test_android_renders_an_app_whose_jni_names_match_its_kotlin_and_its_library(self):
+        directory = self.render(self.scratch / "android-library", "--library", "--android")
+        lower = NAME.lower()
+
+        kotlin = directory / "Android" / "app" / "src" / "main" / "kotlin" / "com" / "example" / lower
+        greetings = (kotlin / "Greetings.kt").read_text()
+        swift = (directory / "Android" / "Swift" / "Sources" / f"{NAME}Android" / "Greet.swift").read_text()
+        gradle = (directory / "Android" / "app" / "build.gradle.kts").read_text()
+
+        self.assertIn(f"package com.example.{lower}\n", greetings)
+        self.assertIn(f'System.loadLibrary("{NAME}Android")', greetings)
+        self.assertIn(f'@_cdecl("Java_com_example_{lower}_Greetings_greet")', swift)
+        self.assertIn(f'namespace = "com.example.{lower}"', gradle)
+        self.assertIn(f'.library(name: "{NAME}Android", type: .dynamic',
+                      (directory / "Android" / "Swift" / "Package.swift").read_text())
+        self.assertIn(f'PROJECT = "{NAME}"', (directory / "scripts" / "android.py").read_text())
+        self.assertTrue((directory / "Android" / "app" / "src" / "androidTest" / "kotlin" / "com" / "example" / lower
+                         / "GreetingsTest.kt").is_file())
+        self.assertTrue(os.access(directory / "Android" / "gradlew", os.X_OK))
+        # The wrapper's jar is copied as it is, never through the renaming.
+        self.assertEqual((directory / "Android" / "gradle" / "wrapper" / "gradle-wrapper.jar").read_bytes(),
+                         (self.template / "templates" / "android" / "Android" / "gradle" / "wrapper" / "gradle-wrapper.jar").read_bytes())
+        self.assertIn("distributionSha256Sum=", (directory / "Android" / "gradle" / "wrapper" / "gradle-wrapper.properties").read_text())
+        self.assertIn("\nAndroid\n", (directory / ".bazelignore").read_text())
+        self.assertIn("/Android/app/build/", (directory / ".gitignore").read_text())
+        self.assertIn("android-test *args", (directory / "justfile").read_text())
+        self.assertIn("Android/", (directory / "AGENTS.md").read_text())
+        self.assertTrue((directory / "docs" / "agents" / "android.md").is_file())
+
+    def test_a_library_without_android_renders_none_of_it(self):
+        directory = self.render(self.scratch / "no-android-library", "--library")
+
+        rendered = tree(directory)
+
+        self.assertFalse([path for path in rendered if path.startswith("Android/") or "android" in path.lower()])
+        for path in ["justfile", "AGENTS.md", ".gitignore", ".bazelignore"]:
+            self.assertNotIn(b"android", rendered[path].lower(), path)
+
+    def test_add_android_to_a_library_gives_a_fresh_render_with_it_plus_the_project_edits(self):
+        project = self.project("add-android", {}, "--library")
+        self.own_edits(project)
+        expected = self.render(self.scratch / "expected-android", "--library", "--android")
+        agents = expected / "AGENTS.md"
+        agents.write_text(agents.read_text().replace(PLACEHOLDER, DESCRIPTION))
+        (expected / "Sources" / "Greetings" / "Farewell.swift").write_text("public let farewell = \"Goodbye\"\n")
+
+        result = self.template_py("add", str(project), "--android")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        actual, wanted = tree(project), tree(expected)
+        self.assertEqual(sorted(actual), sorted(wanted))
+        for path in sorted(wanted):
+            self.assertEqual(actual[path], wanted[path], path)
+        self.assertIn(f"Android/app/src/main/kotlin/com/example/{NAME.lower()}/MainActivity.kt", actual)
+        self.assertTrue(json.loads((project / ".template.json").read_text())["android"])
+
+    def test_android_refuses_a_type_it_doesnt_apply_to(self):
+        result = run("bash", str(self.template / "bootstrap.sh"), "--render-only", "--server", "--android", NAME,
+                     str(self.scratch / "android-server"), cwd=self.scratch)
+        project = self.project("add-android-server", {"type": "server"}, "--server")
+
+        added = self.template_py("add", str(project), "--android")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--android applies to the library type only", result.stderr)
+        self.assertNotEqual(added.returncode, 0)
+        self.assertIn("--android doesn't apply to the server type", added.stderr)
+
+    def android_script(self, directory, libraries):
+        """The rendered scripts/android.py against stand-ins: swiftly, whose build writes `libraries`
+        ({name: [what it loads]}) with the app's library among them, an NDK whose llvm-readelf reads
+        what each loads from a file beside it, and a Swift SDK holding the rest. Returns the script
+        and its environment."""
+        rendered = self.render(directory / "project", "--library", "--android")
+        home, products = directory / "home", directory / "products"
+        runtime = (home / ".swiftpm" / "swift-sdks" / "swift-6.4.3-RELEASE_android.artifactbundle" / "swift-android"
+                   / "swift-resources" / "usr" / "lib" / "swift-aarch64" / "android")
+        ndk = directory / "ndk"
+        prebuilt = ndk / "toolchains" / "llvm" / "prebuilt" / "darwin-x86_64"
+        sysroot = prebuilt / "sysroot" / "usr" / "lib" / "aarch64-linux-android"
+        bin_directory = directory / "bin"
+        for folder in [runtime, products, sysroot, prebuilt / "bin", bin_directory]:
+            folder.mkdir(parents=True, exist_ok=True)
+        for name, loads in libraries.items():
+            folder = products if name == f"lib{NAME}Android.so" else sysroot if name == "libc++_shared.so" else runtime
+            (folder / name).write_text(name)
+            (folder / f"{name}.needed").write_text("".join(f"{load}\n" for load in loads))
+        (prebuilt / "bin" / "llvm-readelf").write_text(
+            "#!/bin/bash\nwhile read -r name; do echo \" 0x01 (NEEDED) Shared library: [$name]\"; done < \"$2.needed\"\n")
+        (bin_directory / "swiftly").write_text(
+            f"#!/bin/bash\ncase \"$*\" in *--show-bin-path*) echo '{products}' ;; *) echo built ;; esac\n")
+        for tool in [prebuilt / "bin" / "llvm-readelf", bin_directory / "swiftly"]:
+            tool.chmod(0o755)
+        environment = {**os.environ, "HOME": str(home), "ANDROID_NDK_HOME": str(ndk),
+                       "PATH": f"{bin_directory}:{os.environ['PATH']}"}
+        return rendered / "scripts" / "android.py", environment
+
+    def test_the_swift_half_carries_what_its_library_loads_transitively_but_not_androids_own(self):
+        directory = self.scratch / "android-swift"
+        script, environment = self.android_script(directory, {
+            f"lib{NAME}Android.so": ["libswiftCore.so", "libswift_Concurrency.so", "libc.so", "liblog.so"],
+            "libswiftCore.so": ["libc++_shared.so", "libm.so"],
+            "libswift_Concurrency.so": ["libswiftCore.so", "libdispatch.so"],
+            "libdispatch.so": ["libBlocksRuntime.so"],
+            "libBlocksRuntime.so": [],
+            "libc++_shared.so": [],
+        })
+        output = directory / "jniLibs"
+
+        result = subprocess.run([sys.executable, str(script), "swift", str(output)], capture_output=True, text=True, env=environment)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        expected = sorted([f"lib{NAME}Android.so", "libswiftCore.so", "libswift_Concurrency.so", "libdispatch.so",
+                           "libBlocksRuntime.so", "libc++_shared.so"])
+        self.assertEqual(sorted(path.name for path in (output / "arm64-v8a").iterdir()), expected)
+
+    def test_the_swift_half_names_a_library_it_loads_that_nothing_has(self):
+        directory = self.scratch / "android-swift-missing"
+        script, environment = self.android_script(directory, {
+            f"lib{NAME}Android.so": ["libswiftCore.so", "libFoundationEssentials.so"],
+            "libswiftCore.so": [],
+        })
+
+        result = subprocess.run([sys.executable, str(script), "swift", str(directory / "jniLibs")],
+                                capture_output=True, text=True, env=environment)
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("libFoundationEssentials.so, which the app loads, is in neither", result.stderr)
+
+    def test_android_tests_without_a_device_or_the_emulator_say_how_to_make_one(self):
+        directory = self.scratch / "android-no-device"
+        rendered = self.render(directory / "project", "--library", "--android")
+        sdk = directory / "sdk"
+        for tool, body in [("platform-tools/adb", "echo 'List of devices attached'"),
+                           ("emulator/emulator", "echo other")]:
+            (sdk / tool).parent.mkdir(parents=True, exist_ok=True)
+            (sdk / tool).write_text(f"#!/bin/bash\n{body}\n")
+            (sdk / tool).chmod(0o755)
+
+        result = subprocess.run([sys.executable, str(rendered / "scripts" / "android.py"), "test"], capture_output=True,
+                                text=True, env={**os.environ, "ANDROID_HOME": str(sdk)})
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"No device on adb and no emulator '{NAME.lower()}' (emulator -list-avds: other)", result.stderr)
+
     def test_add_watchos_refuses_a_type_it_doesnt_apply_to(self):
         project = self.project("add-watchos-server", {"type": "server"}, "--server")
 

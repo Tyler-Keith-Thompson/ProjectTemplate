@@ -9,7 +9,7 @@ and `templates/` stay behind.
 
 ## Optional pieces
 
-Every optional piece (`benchmarks`, `mutation`, `fuzz`, `differential`, `wasm`, `explore`, `views`, `examples`, `ios`, `watchos`, `tvos`, `visionos`, `apple_simulator`, `performance`, `library`, `server`, `embedded`, `mcp`, `app`, `fly`, `database`, `litestream`, `swiftui`, `simulator`, `wasi`, `ci`, `trunk`) keeps
+Every optional piece (`benchmarks`, `mutation`, `fuzz`, `differential`, `wasm`, `explore`, `views`, `examples`, `ios`, `watchos`, `tvos`, `visionos`, `android`, `apple_simulator`, `performance`, `library`, `server`, `embedded`, `mcp`, `app`, `fly`, `database`, `litestream`, `swiftui`, `simulator`, `wasi`, `ci`, `trunk`) keeps
 or drops the sections marked for it, in any text file. `litestream` is on with `fly` and `database`
 together, `swiftui` with `app` or `views` (the lint stack and view-test packages they share), `simulator`
 with `app`, `ios` or the `--simulator` option (the test host, `.bazelrc`'s simulator settings and `tools/ios.bzl`), and
@@ -91,6 +91,8 @@ The template repository runs no CI, so these local checks are all that stands be
    - after touching `tools/apple_simulator`, a `tools/<platform>` runner, the watchOS, tvOS or
      visionOS tables or the simulator code in `scripts/mutate.py`, `--library --watchos --tvos
      --visionos` and `--library --watchos --simulator --mutation`;
+   - after touching `templates/android` or the lowercase path renaming in bootstrap.sh,
+     `--library --android`, then `just android-test` there;
    - after touching anything marked `performance` (the Greetings example and every sample that
      calls it), `--library --performance` and `--server --performance`, with
      `--benchmarks --mutation --fuzz --differential --explore` on the library.

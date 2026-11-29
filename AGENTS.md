@@ -43,6 +43,7 @@ Fuzz/Sources/Fuzz<Module>/       A libFuzzer target per module, in the separate 
 Differential/                    The library side of `just diff`; scripts/differential_<area>.py the references <!-- differential:line -->
 Explore/                         The browser explorer: pages running the library as WebAssembly (`just explore`) <!-- explore:line -->
 Examples/                        The example apps, a SwiftPM package of their own; Apps/ExampleApp the Apple apps Bazel builds <!-- examples:line -->
+Android/                         The Android app: a Gradle and Kotlin shell; Swift/ the library's JNI side, a SwiftPM package <!-- android:line -->
 Firmware/                        The ESP-IDF project: main/ is the app; BUILD.bazel gathers the modules it imports <!-- embedded:line -->
 tools/                           Bazel rule wrappers (warnings as errors, Swift 6 mode), DocC rules;
                                  tools/bazel (BuildBuddy, sweeping stale output bases)
@@ -75,6 +76,16 @@ Xcode scheme. rules_apple has no Mac Catalyst rule: the Mac app stands in for it
 Catalyst build would have to come from SwiftPM (`--triple arm64-apple-ios18.0-macabi`) outside
 Bazel. See `Examples/README.md`.
 <!-- examples:end -->
+<!-- android:begin -->
+`Android/` is the Android app, which Bazel ignores. `Android/Swift` is a hand-written SwiftPM
+package that depends on the library by path and exports it to Kotlin through JNI (`@_cdecl`
+functions named `Java_<package>_<class>_<method>`). The app's Gradle build has
+`scripts/android.py swift` build that package with the Swift SDK for Android and copy the library,
+the Swift runtime it loads and the NDK's libc++_shared.so into the APK. `just android` builds the
+APK; `just android-test` runs the instrumented tests (`Android/app/src/androidTest`) on an
+emulator. Neither runs under `just test`. `docs/agents/android.md` says how to install the SDKs and
+make the emulator.
+<!-- android:end -->
 
 ### Module graph
 
@@ -114,6 +125,7 @@ Every shell command gets a timeout. macOS has no `timeout`; use
 | `just explore` | Build the browser explorer into `Explore/dist` (serve it to try a page); the DocC workflow publishes it at `<pages>/explore/` <!-- explore:line --><!-- ci:line --> |
 | `just explore` | Build the browser explorer into `Explore/dist`; serve it to try a page <!-- explore:line --><!-- !ci:line --> |
 | `just examples-test`, `just example-ios` / `-mac` / `-visionos` / `-watchos`, `just examples` | The examples' tests (SwiftPM, in `Examples/`); build one Apple example app; every app, then the tests <!-- examples:line --> |
+| `just android`, `just android-test [--avd X]` | The Android app's debug APK; its instrumented tests on the one device `adb` lists, else on an emulator booted without a window <!-- android:line --> |
 | `just test-release` | `--config=release`: builds and runs only the `XPerformanceTests` targets |
 | `just spm-test`, `just verify` | SwiftPM tests; both build systems |
 | `just modules` | Regenerate build files from `scripts/modules.py` |
@@ -491,6 +503,7 @@ Watch for these:
 | Code under `#if os(watchOS)`, `os(tvOS)` or `os(visionOS)`, or `tools/apple_simulator` | `bazel test` the target's `<Target><Stem>Simulator` and `<Target><Stem>Device` (`WATCH_SIMULATOR_TESTS`, `TVOS_SIMULATOR_TESTS`, `VISIONOS_SIMULATOR_TESTS`) <!-- apple_simulator:line --> |
 | `Benchmarks/`, or an API the benchmarks call | `cd Benchmarks && env -u TOOLCHAINS xcrun --toolchain default swift build -c release` <!-- benchmarks:line --> |
 | `Examples/`, or an API the examples call | `just examples-test`, then each `just example-*` the change touches (`just examples` for all) <!-- examples:line --> |
+| `Android/`, `scripts/android.py`, or an API the app calls | `just android-test` (needs the Android SDK and an emulator; say so when they aren't installed) <!-- android:line --> |
 | A change meant to be faster | `just bench-simulated-compare --target <Module>Benchmarks`, not `just bench-compare` <!-- benchmarks:line --> |
 
 ### Pushing

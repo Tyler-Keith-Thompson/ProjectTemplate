@@ -29,6 +29,15 @@ xcuserdata/
 /Firmware/sdkconfig
 /Firmware/sdkconfig.old
 # embedded:end
+# android:begin
+# Gradle: its caches, the app's build (the Swift half's libraries included) and the Android SDK's
+# path, which Android Studio writes.
+/Android/.gradle/
+/Android/.kotlin/
+/Android/build/
+/Android/app/build/
+/Android/local.properties
+# android:end
 
 # macOS
 .DS_Store

@@ -40,6 +40,12 @@ Examples/.swiftpm
 Explore
 # explore:end
 
+# android:begin
+# The Android app builds with Gradle and its Swift half with SwiftPM (scripts/android.py); their
+# build directories can hold BUILD files.
+Android
+# android:end
+
 # template:begin
 # The pieces bootstrap.sh copies onto the template for a type or an option, not built in place. A
 # render leaves out both them and this line.
