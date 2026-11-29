@@ -1,11 +1,13 @@
-"""A runner for `watchos_unit_test`, `tvos_unit_test` and `visionos_unit_test` that runs a test bundle in the simulator.
+"""A runner for `ios_unit_test`, `watchos_unit_test`, `tvos_unit_test` and `visionos_unit_test` that runs a test bundle in the simulator.
 
 rules_apple's own watchOS, tvOS and visionOS runners only fail (its xctestrunner hard-codes iOS),
-so the simulator tests of those platforms (WATCH_SIMULATOR_TESTS, TVOS_SIMULATOR_TESTS and
-VISIONOS_SIMULATOR_TESTS in scripts/modules.py) take this one. It runs a hostless bundle with the
-simulator's `xctest` agent through `simctl spawn`, which runs Swift Testing's tests as well as
-XCTest's, in a simulator of `device_type` on the version of Xcode's SDK for the platform
-(test_runner.template.sh), made the first time and kept for later runs.
+and its iOS runner hands a `--test_filter` to XCTest alone, so the generated simulator tests
+(SIMULATOR_TESTS, IOS_MODULES' tests, WATCH_SIMULATOR_TESTS, TVOS_SIMULATOR_TESTS and
+VISIONOS_SIMULATOR_TESTS in scripts/modules.py) take this one. In a simulator of `device_type`,
+made the first time and kept for later runs (test_runner.template.sh), it runs a hosted bundle
+inside its host app through an xctestrun file and `xcodebuild test-without-building`, and a
+hostless one with the simulator's `xctest` agent through `simctl spawn`. Either way Swift Testing's
+tests run, and filter, as well as XCTest's.
 """
 
 load("@build_bazel_apple_support//xcode:providers.bzl", "XcodeVersionInfo", "XcodeVersionPropertiesInfo")
@@ -15,6 +17,7 @@ load("@rules_apple//apple:providers.bzl", "apple_provider")
 # identifier's prefix (visionOS's is xrOS), the simulator platform's directory in Xcode, and the
 # name `xcodebuild -downloadPlatform` takes.
 PLATFORMS = {
+    "ios": struct(name = "iOS", runtime = "iOS", directory = "iPhoneSimulator"),
     "tvos": struct(name = "tvOS", runtime = "tvOS", directory = "AppleTVSimulator"),
     "visionos": struct(name = "visionOS", runtime = "xrOS", directory = "XRSimulator"),
     "watchos": struct(name = "watchOS", runtime = "watchOS", directory = "WatchSimulator"),
@@ -27,9 +30,19 @@ def _apple_simulator_test_runner_impl(ctx):
     if not xcode_version:
         fail("No Xcode version in the build's Xcode configuration: is Xcode installed and selected (xcode-select -p)?")
 
-    # The SDK the bundle builds against names the runtime it runs on, so a new Xcode moves both.
+    # The SDK the bundle builds against names the runtime it runs on, so a new Xcode moves both. iOS
+    # takes --ios_simulator_version and --ios_simulator_device first, as rules_apple's runner does,
+    # so `just run` and the tests share the device .bazelrc names.
     properties = xcode_config[XcodeVersionPropertiesInfo]
-    os_version = str(getattr(properties, "default_{}_sdk_version".format(ctx.attr.platform)) or "")
+    objc = ctx.fragments.objc
+    os_version = str(
+        (ctx.attr.platform == "ios" and objc.ios_simulator_version) or
+        getattr(properties, "default_{}_sdk_version".format(ctx.attr.platform)) or
+        "",
+    )
+    device_type = ctx.attr.device_type or (ctx.attr.platform == "ios" and objc.ios_simulator_device) or ""
+    if not device_type:
+        fail("{} names no device_type, and no --ios_simulator_device gives one".format(ctx.label))
     if not os_version:
         fail("Xcode {} names no {} SDK: install its {} platform (Settings > Components)".format(
             xcode_version,
@@ -43,7 +56,7 @@ def _apple_simulator_test_runner_impl(ctx):
         template = ctx.file._template,
         output = ctx.outputs.test_runner_template,
         substitutions = {
-            "%(device_type)s": ctx.attr.device_type,
+            "%(device_type)s": device_type,
             "%(os_version)s": os_version,
             "%(platform)s": ctx.attr.platform,
             "%(platform_name)s": platform.name,
@@ -64,16 +77,16 @@ def _apple_simulator_test_runner_impl(ctx):
 
 apple_simulator_test_runner = rule(
     implementation = _apple_simulator_test_runner_impl,
-    doc = "Runs a hostless watchOS, tvOS or visionOS unit test bundle in a simulator of `device_type`, on the runtime of Xcode's SDK for `platform`.",
+    doc = "Runs an iOS, watchOS, tvOS or visionOS unit test bundle, hosted or not, in a simulator of `device_type` on the runtime of Xcode's SDK for `platform` (iOS: `--ios_simulator_device` and `--ios_simulator_version` when given).",
     attrs = {
         "device_type": attr.string(
-            mandatory = True,
-            doc = "The simulator's device type, as `xcrun simctl list devicetypes` names it.",
+            doc = "The simulator's device type, as `xcrun simctl list devicetypes` names it. " +
+                  "For iOS, empty takes `--ios_simulator_device`.",
         ),
         "platform": attr.string(
             mandatory = True,
             values = sorted(PLATFORMS),
-            doc = "The platform the bundle is built for: `watchos`, `tvos` or `visionos`.",
+            doc = "The platform the bundle is built for: `ios`, `watchos`, `tvos` or `visionos`.",
         ),
         "_template": attr.label(
             default = Label("//tools/apple_simulator:test_runner.template.sh"),
@@ -83,6 +96,6 @@ apple_simulator_test_runner = rule(
             default = configuration_field(name = "xcode_config_label", fragment = "apple"),
         ),
     },
-    fragments = ["apple"],
+    fragments = ["apple", "objc"],
     outputs = {"test_runner_template": "%{name}.sh"},
 )

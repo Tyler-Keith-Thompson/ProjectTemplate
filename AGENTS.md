@@ -25,7 +25,7 @@ Apps/ProjectName/                The iOS app: the composition root, Info.plist, 
 Apps/ProjectNameSmokeTests/      The one XCUITest, against the built app (`just smoke`) <!-- app:line -->
 tools/snapshots/                 assertBazelSnapshot: snapshot references read from the test bundle under Bazel <!-- app:line -->
 Apps/ProjectName/                The iOS app: the composition root, Info.plist and the ios_application (`manual`) <!-- ios:line -->
-tools/test_host/                 The empty app every simulator test runs inside, so windows get a scene <!-- simulator:line -->
+tools/test_host/                 The empty app every simulator test runs inside, so windows get a scene, and their runner <!-- simulator:line -->
 tools/ui_test/                   The runner every UI test (`ios_ui_test`) takes, or its pre-action for one's own: it uninstalls the app first <!-- simulator:line -->
 tools/watchos/                   The watchOS simulator tests' runner (WATCH_SIMULATOR_TESTS) <!-- watchos:line -->
 tools/tvos/                      The tvOS simulator tests' runner (TVOS_SIMULATOR_TESTS) and the hosted ones' app <!-- tvos:line -->

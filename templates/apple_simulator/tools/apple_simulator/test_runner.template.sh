@@ -1,9 +1,9 @@
 #!/bin/bash
-# Runs a watchOS, tvOS or visionOS test bundle in the simulator (tools/apple_simulator/test_runner.bzl):
-# inside its host app when the test names a `test_host` (HOSTED_SIMULATOR_TESTS in
-# scripts/modules.py), else with the simulator's xctest agent. The placeholders are filled twice:
-# the simulator's by the runner rule, the rest by the watchos_unit_test, tvos_unit_test or
-# visionos_unit_test.
+# Runs an iOS, watchOS, tvOS or visionOS test bundle in the simulator
+# (tools/apple_simulator/test_runner.bzl): inside its host app when the test names a `test_host`
+# (every iOS simulator test, and HOSTED_SIMULATOR_TESTS in scripts/modules.py), else with the
+# simulator's xctest agent. The placeholders are filled twice: the simulator's by the runner rule,
+# the rest by the ios_unit_test, watchos_unit_test, tvos_unit_test or visionos_unit_test.
 set -euo pipefail
 
 device_type="%(device_type)s"
@@ -16,6 +16,7 @@ test_bundle_path="%(test_bundle_path)s"
 test_host_path="%(test_host_path)s"
 test_env="%(test_env)s"
 test_env_inherit=%(test_env_inherit)s
+test_filter="%(test_filter)s"
 
 work="$(mktemp -d "${TEST_TMPDIR:-${TMPDIR:-/tmp}}/${platform}_test.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -97,14 +98,24 @@ for variable in "${test_env_inherit[@]:-}"; do
     environment+=("$variable=${!variable}")
   fi
 done
+# Bazel's own, as rules_apple's iOS runner passes them: a test writes what it leaves for the
+# developer (a failed snapshot) to TEST_UNDECLARED_OUTPUTS_DIR.
+for variable in TEST_UNDECLARED_OUTPUTS_DIR TEST_SRCDIR TEST_PREMATURE_EXIT_FILE XML_OUTPUT_FILE; do
+  if [[ -n "${!variable:-}" ]]; then
+    environment+=("$variable=${!variable}")
+  fi
+done
 
-# `--test_filter` (TESTBRIDGE_TEST_ONLY): a comma-separated list of `Suite`, `Suite/test()` or an
-# XCTest `Class/test`, each optionally after `<Module>.`; in a hosted run, a `-` before an entry
-# skips it.
+# `--test_filter` (TESTBRIDGE_TEST_ONLY) and the test rule's `test_filter`: a comma-separated list of
+# `Suite`, `Suite/test()` or an XCTest `Class/test`, each optionally after `<Module>.`; in a hosted
+# run, a `-` before an entry skips it.
 filters=()
-if [[ -n "${TESTBRIDGE_TEST_ONLY:-}" ]]; then
-  IFS=',' read -r -a filters <<<"$TESTBRIDGE_TEST_ONLY"
-fi
+for list in "${TESTBRIDGE_TEST_ONLY:-}" "$test_filter"; do
+  if [[ -n "$list" ]]; then
+    IFS=',' read -r -a entries <<<"$list"
+    filters+=("${entries[@]}")
+  fi
+done
 
 developer="${DEVELOPER_DIR:-$(xcode-select -p)}/Platforms/$simulator_directory.platform/Developer"
 log="$work/test.log"

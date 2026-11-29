@@ -12,7 +12,10 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   holds code under `#if canImport(UIKit)`): its name in `SIMULATOR_TESTS`, then `just modules`. It
   stays in Package.swift and keeps its run on the Mac and Linux, and gains
   `//Tests/<Target>:<Target>Simulator`, an `ios_unit_test` of the same tests inside
-  `tools/test_host`, which `just test` runs on a Mac and Linux skips. Its UIKit tests sit under
+  `tools/test_host`, which `just test` runs on a Mac and Linux skips. Every iOS simulator test
+  takes `tools/test_host:runner` (`tools/apple_simulator`'s rule), so `--test_filter` picks Swift
+  Testing's tests by `Suite`, `Suite/test()` or `Module.Suite/test()`, and a `-` entry skips one.
+  Its UIKit tests sit under
   `#if canImport(UIKit)`, and its exit tests under `#if !os(iOS)`, as iOS has none. At least one
   test must run on the Mac, since Bazel's runner fails a run of none; a target whose Mac tests are
   Apple's alone goes in `APPLE_ONLY_TESTS` too. A target that depends on an iOS module or a Bazel

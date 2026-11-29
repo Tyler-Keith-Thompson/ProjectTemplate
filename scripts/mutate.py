@@ -693,7 +693,8 @@ def sync_bazel_workspace(modules, simulated):
         with open(path) as f:
             text = f.read()
         # tools/apple_simulator's runner hands its simulator the same variables, from the same list.
-        text, found = re.subn(rf'((?:ios|watchos|tvos|visionos)_unit_test\(\n    name = "{target or os.path.basename(package)}",\n)(    env_inherit = \[)?',
+        text, found = re.subn(rf'((?:ios|watchos|tvos|visionos)_unit_test\(\n    name = "{target or os.path.basename(package)}",\n'
+                              r'(?:    env = \{[^\n]*\},\n)?)(    env_inherit = \[)?',
                               lambda match: match.group(1) + (f'    env_inherit = ["{MUTANT_VARIABLE}", ' if match.group(2)
                                                               else f'    env_inherit = ["{MUTANT_VARIABLE}"],\n'),
                               text, count=1)

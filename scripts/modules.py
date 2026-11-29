@@ -1722,19 +1722,22 @@ def simulator_half_bazel(name, deps, srcs, tags, env_attr):
         '    target_compatible_with = ["@platforms//os:ios"],\n'
         f"{bazel_deps(deps, testing=True, ios=True)}"
         ")\n\n"
-        # rules_apple's default runner, with no pre-action to uninstall the host as the UI
-        # tests' has (tools/ui_test). It reuses a booted simulator and installs over the earlier
-        # install, keeping files whose size and time match, but the host never changes and the
-        # test bundle is installed fresh on every run: same-size changes to a test and to the
-        # module under test both ran on the next run.
-        "# Run inside the test host (tools/test_host), which gives windows a scene.\n"
-        f"# `{SIMULATOR_TEST_TAG}` runs one simulator test at a time (.bazelrc).\n"
+        # tools/test_host:runner (tools/apple_simulator's rule), with no uninstall as the UI tests'
+        # runner has (tools/ui_test). It reuses a booted simulator and xcodebuild installs over the
+        # earlier install, but the host never changes and the test bundle is injected fresh on
+        # every run: a same-size change to a test ran on the next run.
+        "# Run inside the test host (tools/test_host), which gives windows a scene, by its runner, which\n"
+        "# filters Swift Testing's tests too. PRODUCT_MODULE_NAME is the runner's, not the tests': the\n"
+        f"# module a --test_filter's suites are matched against. `{SIMULATOR_TEST_TAG}` runs one simulator test\n"
+        "# at a time (.bazelrc).\n"
         "ios_unit_test(\n"
         f'    name = "{name}Simulator",\n'
-        # rules_apple's runner hands the simulator only the variables listed here.
+        f'    env = {{"PRODUCT_MODULE_NAME": "{name}"}},\n'
+        # The runner hands the simulator only the variables listed here, as rules_apple's does.
         f"{env_attr}"
         f'    size = "{TEST_SIZES.get(name, "medium")}",\n'
         f'    minimum_os_version = "{IOS_MINIMUM}",\n'
+        '    runner = "//tools/test_host:runner",\n'
         "    tags = [\n" + "".join(f'        "{t}",\n' for t in tags + [SIMULATOR_TEST_TAG]) + "    ],\n"
         "    # The simulator is the Mac's alone, so elsewhere `bazel test //...` skips the bundle.\n"
         "    target_compatible_with = select({\n"
@@ -1784,15 +1787,17 @@ def simulator_test_build_bazel(name, deps, size):
         '    structured_resources = glob(["__Snapshots__/**"], allow_empty = True),\n'
         f'    tags = ["{RELEASE_EXCLUDED_TAG}"],\n'
         ")\n\n"
-        # The default runner, with no uninstall: simulator_half_bazel says why.
+        # tools/test_host:runner, with no uninstall: simulator_half_bazel says why.
         "# `bazel test` and the generated Xcode project both run this bundle in the simulator, inside the\n"
-        "# test host (tools/test_host), which gives windows a scene.\n"
+        "# test host (tools/test_host), which gives windows a scene; `bazel test` through its runner, which\n"
+        "# filters Swift Testing's tests too.\n"
         f"# `{SIMULATOR_TEST_TAG}` runs one simulator test at a time (.bazelrc).\n"
         "ios_unit_test(\n"
         f'    name = "{name}",\n'
         f"{env_inherit_attr(name)}"
         f'    size = "{size}",\n'
         f'    minimum_os_version = "{IOS_MINIMUM}",\n'
+        '    runner = "//tools/test_host:runner",\n'
         f'    tags = [\n        "{RELEASE_EXCLUDED_TAG}",\n        "{SIMULATOR_TEST_TAG}",\n    ],\n'
         "    # The simulator is the Mac's alone, so elsewhere `bazel test //...` skips the bundle.\n"
         "    target_compatible_with = select({\n"
