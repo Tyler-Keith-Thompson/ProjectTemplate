@@ -21,8 +21,8 @@ be the SDK's release.
 CI runs it too: `.github/workflows/WASI.yml`, which CI.yml calls on every branch but main and so
 Release before it releases. It runs in the `swift:6.4.3` container with `--no-swiftly`, installs
 the SDK from `WASM_SDK_URL` (checked against `WASM_SDK_SHA256`) and wasmtime `WASMTIME_VERSION`
-(checked against `WASMTIME_SHA256`), and keeps `.build/wasm/logs` as the run's `wasi-logs` artifact
-when it fails. A new `SWIFT_TOOLCHAIN` needs that release's SDK URL and checksum there.
+(checked against `WASMTIME_SHA256`), runs the executables again with `--executables -c release`,
+and keeps `.build/wasm/logs` as the run's `wasi-logs` artifact when it fails. A new `SWIFT_TOOLCHAIN` needs that release's SDK URL and checksum there.
 <!-- ci:end -->
 
 ## Executables
@@ -33,6 +33,9 @@ and its exit status: `{"<Executable>": {"stdout": "start\nexit\n", "exit": 0}}`.
 groups, a run without `--targets` builds each one alone (`--product`, every target declared), runs
 it under wasmtime from the checkout, and fails when standard output or the exit status differs,
 or when it is still running after 60 seconds. Standard error passes through unchecked.
+`--executables` runs the table without the test groups, `--executables A,B` only those rows, and
+a name the table lacks is refused before anything builds. Run them with `-c release` too after a
+change to an executable that finds code at run time, such as records the release linker could strip.
 
 A program on WASI ends as soon as every task is waiting and none has work left: with no signal or
 timer that could wake it, it exits 0 at once, after whatever ran before the first wait. WASI has

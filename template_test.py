@@ -2200,6 +2200,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn('echo "$WASMTIME_SHA256  /tmp/wasmtime.tar.xz" | sha256sum -c -\n', workflow)
         self.assertIn('echo "$WASM_SDK_SHA256  /opt/wasi-tools/wasm-sdk.artifactbundle.tar.gz" | sha256sum -c -\n', workflow)
         self.assertIn("        run: python3 -u scripts/wasi_test.py --no-swiftly\n", workflow)
+        self.assertIn("        run: python3 -u scripts/wasi_test.py --no-swiftly --executables -c release\n", workflow)
         self.assertNotIn("swiftly run", workflow)
         self.assertIn("  wasi:\n    name: WASI\n    uses: ./.github/workflows/WASI.yml\n", ci)
         self.assertIn("    - SwiftPM tests\n    - WASI / SwiftPM tests on WASI\n", (directory / ".trunk" / "trunk.yaml").read_text())
@@ -2299,8 +2300,43 @@ class TemplateCommandTests(unittest.TestCase):
         result, log = self.wasi_executables(self.scratch / "wasi-executables-targets", "--targets", "GreetingsTests")
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("All groups passed.\n", result.stdout)
+        self.assertIn("All passed.\n", result.stdout)
         self.assertNotIn("--product", log)
+
+    def test_wasi_test_executables_runs_every_row_and_builds_no_test_group(self):
+        result, log = self.wasi_executables(self.scratch / "wasi-executables-only", "--executables", "-c", "release")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Good: 'hello\\n', exit 0\n", result.stdout)
+        self.assertIn("FAILED: Hang, Status, Wrong\n", result.stdout)
+        self.assertNotIn("--build-tests", log)
+        self.assertNotIn("test-runner", result.stdout)
+        for name in ["Good", "Hang", "Status", "Wrong"]:
+            self.assertRegex(log, rf"swift build -c release --product {name} .* tests=unset\n")
+
+    def test_wasi_test_executables_with_names_runs_only_those_rows(self):
+        result, log = self.wasi_executables(self.scratch / "wasi-executables-named", "--executables", "Good")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Good: 'hello\\n', exit 0\n", result.stdout)
+        self.assertEqual(log.count("swift build"), 1, log)
+        self.assertIn("--product Good ", log)
+
+    def test_wasi_test_executables_refuses_an_unknown_name_before_building(self):
+        result, log = self.wasi_executables(self.scratch / "wasi-executables-unknown", "--executables", "Good,Nope")
+
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("Unknown executables: Nope (WASI_EXECUTABLES in scripts/modules.py: Good, Hang, Status, Wrong)\n",
+                      result.stdout)
+        self.assertEqual(log, "")
+
+    def test_wasi_test_refuses_executables_with_targets(self):
+        result, log = self.wasi_executables(self.scratch / "wasi-executables-targets-both", "--executables", "Good",
+                                            "--targets", "GreetingsTests")
+
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("not allowed with argument", result.stderr)
+        self.assertEqual(log, "")
 
     def test_bench_simulated_rewrites_an_entry_measured_over_other_iterations_and_keeps_one_within_the_threshold(self):
         directory = self.render(self.scratch / "bench-iterations", "--library", "--benchmarks")

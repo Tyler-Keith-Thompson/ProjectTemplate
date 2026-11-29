@@ -2,8 +2,8 @@ name: WASI
 
 # SwiftPM's tests of the package on wasm32-wasi under wasmtime, a 32-bit `Int`, through
 # scripts/wasi_test.py (`just wasi-test` locally): every test target in groups, then each
-# executable in WASI_EXECUTABLES. CI calls it on every branch but main, and Release before it
-# releases. Bazel never builds for WASI, so this is SwiftPM's alone.
+# executable in WASI_EXECUTABLES, and those again in release. CI calls it on every branch but main,
+# and Release before it releases. Bazel never builds for WASI, so this is SwiftPM's alone.
 on:
   workflow_dispatch:
   workflow_call:
@@ -57,6 +57,11 @@ jobs:
       # The container's swift is the SDK's release, so no swiftly.
       - name: Test
         run: python3 -u scripts/wasi_test.py --no-swiftly
+      # The release linker strips what nothing names, such as records an executable finds only at
+      # run time, so the executables run in release too. The test groups don't: that would double
+      # the job for code the debug run already covers.
+      - name: Test the executables (release)
+        run: python3 -u scripts/wasi_test.py --no-swiftly --executables -c release
       - name: Keep the logs
         if: failure()
         uses: actions/upload-artifact@v7
