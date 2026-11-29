@@ -65,5 +65,6 @@ SDK; keep them in step.
   `scripts/android.py` build one ABI; building several means one Swift build per triple, and
   `abiFilters` in `build.gradle.kts` listing each.
 - **The package name** `com.example.projectname` is `namespace` and `applicationId` in
-  `build.gradle.kts`, the Kotlin sources' `package` and directories, and every `@_cdecl` name.
-  Change them together before publishing to a store.
+  `build.gradle.kts`, the Kotlin sources' `package` and directories, and the `@_cdecl` names in
+  `Android/Swift/Sources/ProjectNameAndroid`. Change them together before publishing to a store. A
+  JNI function the library itself ships keeps its own name, since it names the library's Java class.

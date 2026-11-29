@@ -16,11 +16,10 @@ let package = Package(
         .package(name: "ProjectName", path: "../.."),
     ],
     targets: [
-        // The NDK's jni.h, which no module of the SDK exports.
-        .target(name: "CJNI"),
+        // JNI's types come from the SDK's `jni` module (the NDK's jni.h).
         .target(
             name: "ProjectNameAndroid",
-            dependencies: ["CJNI", .product(name: "Greetings", package: "ProjectName")]
+            dependencies: [.product(name: "Greetings", package: "ProjectName")]
         ),
     ]
 )

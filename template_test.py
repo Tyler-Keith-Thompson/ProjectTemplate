@@ -866,6 +866,11 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("distributionSha256Sum=", (directory / "Android" / "gradle" / "wrapper" / "gradle-wrapper.properties").read_text())
         self.assertIn("\nAndroid\n", (directory / ".bazelignore").read_text())
         self.assertIn("/Android/app/build/", (directory / ".gitignore").read_text())
+        # JNI's types come from the Swift SDK's own `jni` module, and the Swift half's pins aren't committed.
+        self.assertIn("import jni\n", swift)
+        self.assertFalse((directory / "Android" / "Swift" / "Sources" / "CJNI").exists())
+        self.assertNotIn("CJNI", (directory / "Android" / "Swift" / "Package.swift").read_text())
+        self.assertIn("\n/Android/Swift/Package.resolved\n", (directory / ".gitignore").read_text())
         self.assertIn("android-test *args", (directory / "justfile").read_text())
         self.assertIn("Android/", (directory / "AGENTS.md").read_text())
         self.assertTrue((directory / "docs" / "agents" / "android.md").is_file())

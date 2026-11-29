@@ -1,5 +1,5 @@
-import CJNI
 import Greetings
+import jni
 
 /// `Greetings.greet(name)` in the Android app (`com.example.projectname.Greetings`): the text of a
 /// greeting for `name`.

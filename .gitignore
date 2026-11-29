@@ -37,6 +37,9 @@ xcuserdata/
 /Android/build/
 /Android/app/build/
 /Android/local.properties
+# The Swift half resolves the library's ranges itself; committed, its pins would drift from
+# swift/Package.resolved.
+/Android/Swift/Package.resolved
 # android:end
 
 # macOS
