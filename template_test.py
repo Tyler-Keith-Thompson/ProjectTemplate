@@ -2265,6 +2265,38 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertIn(expected_alternative, result.stderr)
             self.assertFalse((self.scratch / "mutate-refusals-work" / "modules" / "Greetings" / "work").exists(), mutant)
 
+    def test_mutate_refuses_a_spec_naming_a_live_test_before_building_and_runs_one_without(self):
+        directory = self.render(self.scratch / "mutate-live", "--library", "--mutation")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text()
+                           .replace("LIVE_TESTS = []", 'LIVE_TESTS = ["GreetingsLiveTests"]', 1)
+                           .replace('    (f"{PROJECT}Tests", [PROJECT]),\n',
+                                    '    (f"{PROJECT}Tests", [PROJECT]),\n    ("GreetingsLiveTests", ["Greetings"]),\n', 1))
+        spec = directory / "scripts" / "mutants" / "Greetings.py"
+        work = self.scratch / "mutate-live-work"
+        environment = {**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work)}
+        # A stmt mutant over a declaration is refused before building too, so the run without the live
+        # test shows it got past the spec without reaching Bazel.
+        mutant = 'Mutant("copied", G, "var copy = self", "var copy = self.formal()", mode="stmt")'
+        expected_live = ("scripts/mutants/Greetings.py: TESTS names GreetingsLiveTests, which LIVE_TESTS in "
+                         "scripts/modules.py lists")
+        expected_offline = "copied: a stmt mutant can't replace a declaration"
+
+        spec.write_text(f'TESTS = ["GreetingsTests", "GreetingsLiveTests"]\nG = "Greeting.swift"\nMUTANTS = [{mutant}]\n')
+        live = subprocess.run([sys.executable, "scripts/mutate.py", "Greetings"], cwd=directory, env=environment,
+                              capture_output=True, text=True, timeout=120)
+        spec.write_text(f'TESTS = ["GreetingsTests"]\nG = "Greeting.swift"\nMUTANTS = [{mutant}]\n')
+        offline = subprocess.run([sys.executable, "scripts/mutate.py", "Greetings"], cwd=directory, env=environment,
+                                 capture_output=True, text=True, timeout=120)
+
+        self.assertNotEqual(live.returncode, 0)
+        self.assertIn(expected_live, live.stderr)
+        self.assertNotIn(expected_offline, live.stderr)
+        self.assertNotEqual(offline.returncode, 0)
+        self.assertIn(expected_offline, offline.stderr)
+        self.assertNotIn("LIVE_TESTS", offline.stderr)
+        self.assertFalse((work / "modules" / "Greetings" / "work").exists())
+
     def test_language_features_reach_both_build_systems_merged_with_mocking_and_a_speed_reliant_target_inherits_them(self):
         directory = self.render(self.scratch / "language-features", "--library")
         modules = directory / "scripts" / "modules.py"

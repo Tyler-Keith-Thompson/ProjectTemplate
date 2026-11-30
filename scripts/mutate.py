@@ -146,7 +146,14 @@ def load_spec(module):
     spec names only the first."""
     path = os.path.join(ROOT, "scripts", "mutants", f"{module}.py")
     spec = runpy.run_path(path, init_globals={"Mutant": Mutant})
-    timed = [TABLE["performance_target"](b) for b in spec["TESTS"] if b in TABLE["PERFORMANCE_TESTS"]]
+    # A live test reaches a real service: run under every mutant, it would call it once per planted
+    # bug, and its result would turn on the service rather than the mutant.
+    live = [b for b in spec["TESTS"] if b in TABLE.get("LIVE_TESTS", [])]
+    if live:
+        sys.exit(f"scripts/mutants/{module}.py: TESTS names {', '.join(live)}, which LIVE_TESTS in "
+                 f"scripts/modules.py lists: a live test reaches a real service, so no mutant runs it. "
+                 f"Name the module's offline test targets instead.")
+    timed =[TABLE["performance_target"](b) for b in spec["TESTS"] if b in TABLE["PERFORMANCE_TESTS"]]
     return spec["MUTANTS"], list(spec["TESTS"]), timed, spec.get("LIMIT", LIMIT)
 
 

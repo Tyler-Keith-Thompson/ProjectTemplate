@@ -106,6 +106,8 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   would print it. `check()` refuses a name that isn't a test target, and a live test in
   `PERFORMANCE_TESTS` or in any simulator table (`SIMULATOR_TESTS`, `WATCH_SIMULATOR_TESTS`,
   `TVOS_SIMULATOR_TESTS`, `VISIONOS_SIMULATOR_TESTS`) or that runs in the simulator alone.
+  `just mutate` refuses a spec whose `TESTS` names a live test, since each mutant would call the <!-- mutation:line -->
+  service again: list the module's offline test targets there. <!-- mutation:line -->
 - Compile a target with a Swift language feature (`@_extern(c)` needs `Extern` on Swift 6.4): the
   module or test target's name and the features in `EXPERIMENTAL_FEATURES` or `UPCOMING_FEATURES`
   (`{"<Module>": ["Extern"]}`), then `just modules`. Package.swift gets
