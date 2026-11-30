@@ -18,6 +18,7 @@ import plistlib
 import re
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -2264,6 +2265,35 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertIn(expected_message, result.stderr)
             self.assertIn(expected_alternative, result.stderr)
             self.assertFalse((self.scratch / "mutate-refusals-work" / "modules" / "Greetings" / "work").exists(), mutant)
+
+    def test_mutate_reaps_a_runs_processes_when_another_processs_environment_holds_bytes_that_arent_utf8(self):
+        directory = self.render(self.scratch / "mutate-reap", "--library", "--mutation")
+        work = self.scratch / "mutate-reap-work"
+        stray = subprocess.Popen(["sleep", "600"])
+        self.addCleanup(stray.kill)
+        bin_directory = self.scratch / "mutate-reap-bin"
+        bin_directory.mkdir()
+        ps = bin_directory / "ps"
+        # A stand-in for `ps -A -E -ww`: one process whose environment holds 0xc0, then a leftover
+        # test process of the run, which reap() must still find and kill.
+        ps.write_text("#!/bin/sh\n"
+                      "printf '  1 /sbin/launchd LANG=\\300\\n'\n"
+                      f"printf '%s sleep 600 {NAME.upper()}_MUTATION_RUN=7 PWD=%s\\n' {stray.pid} \"$REAP_WORK\"\n")
+        ps.chmod(0o755)
+        script = (
+            "import os, runpy, sys\n"
+            "sys.argv = ['scripts/mutate.py', 'Greetings']\n"
+            "mutate = runpy.run_path('scripts/mutate.py', run_name='mutate')\n"
+            "os.environ['REAP_WORK'] = mutate['WORK']\n"
+            "mutate['reap'](7)\n"
+        )
+
+        result = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True,
+                                env={**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work),
+                                     "PATH": f"{bin_directory}{os.pathsep}{os.environ['PATH']}"})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(stray.wait(timeout=10), -signal.SIGKILL)
 
     def test_mutate_refuses_a_spec_naming_a_live_test_before_building_and_runs_one_without(self):
         directory = self.render(self.scratch / "mutate-live", "--library", "--mutation")

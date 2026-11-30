@@ -389,7 +389,7 @@ def reap(run=None):
     <PROJECT>_MUTATION_RUN they inherited), or all of them. Exit tests run in child processes
     outside the runner's process group, and a mutant that removes a precondition can leave one
     running forever; killing the group alone misses them."""
-    listing = subprocess.run(["ps", "-A", "-E", "-ww", "-o", "pid=,command="], capture_output=True, text=True).stdout
+    listing = subprocess.run(["ps", "-A", "-E", "-ww", "-o", "pid=,command="], capture_output=True, text=True, errors="replace").stdout
     marker = f"{RUN_VARIABLE}={run} " if run is not None else None
     for line in listing.splitlines():
         if WORK not in line or (marker and marker not in line + " "):
