@@ -15,6 +15,12 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   `tools/test_host`, which `just test` runs on a Mac and Linux skips. Every iOS simulator test
   takes `tools/test_host:runner` (`tools/apple_simulator`'s rule), so `--test_filter` picks Swift
   Testing's tests by `Suite`, `Suite/test()` or `Module.Suite/test()`, and a `-` entry skips one.
+  The runner's simulator is `.bazelrc`'s `--ios_simulator_device` on `--ios_simulator_version`
+  (else the runtime of Xcode's iOS SDK). A project whose `.bazelrc` has no
+  `--ios_simulator_device` sets `device_type` on the runner in `tools/test_host/BUILD.bazel`
+  instead (`device_type = "iPhone 16 Pro"`, any name `xcrun simctl list devicetypes` prints);
+  without either, analysis of `//tools/test_host:runner` and of every simulator test fails.
+  `device_type` wins over the flag when both are set.
   Its UIKit tests sit under
   `#if canImport(UIKit)`, and its exit tests under `#if !os(iOS)`, as iOS has none. At least one
   test must run on the Mac, since Bazel's runner fails a run of none; a target whose Mac tests are

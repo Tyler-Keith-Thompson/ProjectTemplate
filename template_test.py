@@ -1478,6 +1478,19 @@ class TemplateCommandTests(unittest.TestCase):
         # The tvOS and visionOS hosts' code comes with those options alone.
         self.assertFalse((directory / "tools" / "apple_simulator" / "test_host").exists())
 
+    def test_a_runner_without_a_device_fails_naming_the_device_type_attribute_and_the_flag(self):
+        directory = self.render(self.scratch / "ios-runner-device", "--library", "--simulator")
+
+        rule = (directory / "tools" / "apple_simulator" / "test_runner.bzl").read_text()
+        host = (directory / "tools" / "test_host" / "BUILD.bazel").read_text()
+        guide = (directory / "docs" / "agents" / "module-graph.md").read_text()
+
+        expected = ('fail(("{} names no simulator device: set `device_type` on it, as `xcrun simctl list devicetypes` " +\n'
+                    '              "names one (device_type = \\"iPhone 16 Pro\\"), or --ios_simulator_device in .bazelrc").format(ctx.label))')
+        self.assertIn(expected, rule)
+        self.assertIn('`device_type = "iPhone 16 Pro"`', host)
+        self.assertIn("sets `device_type` on the runner in `tools/test_host/BUILD.bazel`", guide)
+
     def test_an_app_types_simulator_tests_take_the_shared_runner(self):
         directory = self.render(self.scratch / "ios-runner-app", "--app")
 
