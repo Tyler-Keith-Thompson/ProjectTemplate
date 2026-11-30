@@ -2698,6 +2698,44 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn(expected_manifest, (directory / "Package.swift").read_text())
         self.assertIn(expected_label, (directory / "Sources" / "GreetingsMacros" / "BUILD.bazel").read_text())
 
+    def test_a_compile_failure_test_finds_a_generated_module_maps_headers_relative_to_the_execution_root(self):
+        directory = self.render(self.scratch / "compile-failure-clang", "--library")
+        rule = (directory / "tools" / "compile_failure_test.bzl").read_text()
+        script = re.search(r'_SCRIPT = """(.*?)"""', rule, re.S).group(1)
+        # The runfiles tree: the module map under its short path, the header under the external
+        # repository's, as rules_swift_package_manager generates them.
+        runfiles = directory / "runfiles" / "_main"
+        (runfiles / "../dep/C.modulemap_dir").mkdir(parents=True)
+        (runfiles / "../dep/Include").mkdir(parents=True)
+        (runfiles / "../dep/C.modulemap_dir/module.modulemap").write_text(
+            'module C {\n    header "../../../../../../external/dep/Include/C.h"\n}\n')
+        (runfiles / "../dep/Include/C.h").write_text("int c(void);\n")
+        clang_files = ("bazel-out/darwin_arm64-dbg/bin/external/dep/C.modulemap_dir/module.modulemap\t"
+                       "../dep/C.modulemap_dir/module.modulemap\n"
+                       "external/dep/Include/C.h\t../dep/Include/C.h")
+        arguments = ('-Xcc "-fmodule-map-file=$root/bazel-out/darwin_arm64-dbg/bin/external/dep/C.modulemap_dir/'
+                     'module.modulemap" -Xcc "-I$root/external/dep/Include"')
+        bin_directory = directory / "fake-bin"
+        bin_directory.mkdir()
+        # Stands in for xcrun and swiftc: resolves the module map's header from the map's own
+        # directory, as clang does, and the include path, and fails when either is missing.
+        stand_in = ('#!/bin/sh\nfor argument in "$@"; do case "$argument" in\n'
+                    '  -fmodule-map-file=*) map="${argument#-fmodule-map-file=}" ;;\n'
+                    '  -I*) include="${argument#-I}" ;;\nesac; done\n'
+                    'header="$(sed -n \'s/.*header "\\(.*\\)"/\\1/p\' "$map")"\n'
+                    '[ -f "$(dirname "$map")/$header" ] || { echo "error: header \'$header\' not found" >&2; exit 1; }\n'
+                    '[ -f "$include/C.h" ] || { echo "error: no C.h in $include" >&2; exit 1; }\n')
+        for name in ("xcrun", "swiftc"):
+            (bin_directory / name).write_text(stand_in)
+            (bin_directory / name).chmod(0o755)
+        environment = {**os.environ, "PATH": f"{bin_directory}:{os.environ['PATH']}", "TEST_TMPDIR": str(directory)}
+        text = script % ("", "", clang_files, arguments, "Fixture.swift", "", "Fixture.swift", "Fixture.swift", "",
+                         0, 0, 0)
+
+        actual = subprocess.run(["sh", "-c", text], cwd=runfiles, env=environment, capture_output=True, text=True)
+
+        self.assertEqual(actual.returncode, 0, actual.stdout + actual.stderr)
+
     def test_a_compile_failure_test_passes_its_copts_to_the_compiler_and_pins_the_error_count(self):
         directory = self.render(self.scratch / "compile-failure", "--library")
         rule = (directory / "tools" / "compile_failure_test.bzl").read_text()
@@ -2718,7 +2756,7 @@ class TemplateCommandTests(unittest.TestCase):
         def run_script(error_count):
             # The arguments _swift_compile_failure_test_impl formats it with, in its order.
             expected = ["error: first"]
-            text = script % ("", "", "-I 'Sources/X' '-default-isolation' 'MainActor'", "Fixture.swift", "".join(expected),
+            text = script % ("", "", "", "-I 'Sources/X' '-default-isolation' 'MainActor'", "Fixture.swift", "".join(expected),
                              "Fixture.swift", "Fixture.swift", "\n".join(expected), error_count, error_count, error_count)
             return subprocess.run(["sh", "-c", text], cwd=directory, env=environment, capture_output=True, text=True)
 
@@ -2732,7 +2770,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(unchecked.returncode, 0, unchecked.stdout)
         arguments = recorded.read_text().splitlines()
         self.assertEqual(arguments[arguments.index("-I") + 1:arguments.index("-I") + 4], ["Sources/X", "-default-isolation", "MainActor"])
-        self.assertIn("arguments + ctx.attr.copts]", rule)
+        self.assertIn("clang_arguments +\n                 [_quote(argument) for argument in ctx.attr.copts]", rule)
         self.assertIn('"copts": attr.string_list(', rule)
         self.assertIn('"error_count": attr.int(', rule)
 
@@ -2764,7 +2802,7 @@ class TemplateCommandTests(unittest.TestCase):
 
         def run_script(minimum_os):
             # The arguments _swift_compile_failure_test_impl formats it with, in its order: a control.
-            text = script % (minimum_os, minimum_os, "-I 'Sources/X'", "Fixture.swift", "", "Fixture.swift", "Fixture.swift", "", 0, 0, 0)
+            text = script % (minimum_os, minimum_os, "", "-I 'Sources/X'", "Fixture.swift", "", "Fixture.swift", "Fixture.swift", "", 0, 0, 0)
             result = subprocess.run(["sh", "-c", text], cwd=directory, env=environment, capture_output=True, text=True)
             return result, recorded.read_text().splitlines()
 
