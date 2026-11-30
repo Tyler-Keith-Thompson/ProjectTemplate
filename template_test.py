@@ -2615,6 +2615,23 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertIn(url, (directory / "swift" / "Package.swift").read_text(), label)
             self.assertIn("https://github.com/Tyler-Keith-Thompson/SwiftPRNG", (directory / "Package.swift").read_text(), label)
 
+    def test_package_swift_declares_a_package_only_the_test_support_target_uses(self):
+        directory = self.render(self.scratch / "support-only-package", "--library")
+        modules = directory / "scripts" / "modules.py"
+        row = '    ("apollo-ios", "https://github.com/apollographql/apollo-ios", "1.0.0"),\n'
+        modules.write_text(modules.read_text()
+                           .replace("PACKAGES = [\n", "PACKAGES = [\n" + row, 1)
+                           .replace("TEST_SUPPORT_DEPENDENCIES = []", 'TEST_SUPPORT_DEPENDENCIES = ["apollo-ios/ApolloAPI"]', 1))
+        expected_package = '.package(url: "https://github.com/apollographql/apollo-ios", from: "1.0.0"),'
+        expected_product = '.product(name: "ApolloAPI", package: "apollo-ios")'
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        actual = (directory / "Package.swift").read_text()
+        self.assertIn(expected_package, actual)
+        self.assertIn(expected_product, actual)
+
     def test_a_compiler_plugin_depends_on_a_support_module_in_both_build_systems(self):
         directory = self.render(self.scratch / "plugin-support", "--library")
         modules = directory / "scripts" / "modules.py"

@@ -1095,6 +1095,7 @@ def package_dependencies():
     warns about a dependency no target uses. A package used only outside Package.swift (iOS modules,
     simulator tests, a hand-written Bazel target) is Bazel's alone (swift/Package.swift)."""
     used = {d.split("/")[0] for _, deps in [(m[0], m[3]) for m in package_modules() + MACROS] + [(e[0], e[2]) for e in EXECUTABLES] + package_tests()
+            + [(TEST_SUPPORT, TEST_SUPPORT_DEPENDENCIES)]
             for d in deps if "/" in d and not d.startswith("//")}
     return [p for p in PACKAGES if p[0] in used]
 
