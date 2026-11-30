@@ -86,6 +86,26 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   only their cached results depend on it. Not `--test_env` in `.bazelrc`, which hands it to every
   test. SwiftPM passes the whole environment already. `check()` refuses a name that isn't a test
   target.
+- Add a live test, one that reaches a real service and skips itself without a credential: a row
+  in `TEST_TARGETS`, its name in `LIVE_TESTS`, the credential's variable in `TEST_ENVIRONMENT`, and
+  a `TEST_SIZES` entry if a network round trip can take it past 60 s, then `just modules`. Its
+  `swift_test` gets `LIVE_TEST_TAGS` (`manual`, `requires-network`, `external`, `no-remote`,
+  `no-cache`), so `bazel test //...` never runs it and no cache, remote or on disk, keeps its
+  result. `just live-test` runs every live test by name, reading the credential from the shell
+  through `env_inherit` (`<VARIABLE>=… just live-test`); `--test_env` would change the
+  configuration, which .bazelrc refuses to discard the analysis cache for. Its library still
+  builds under `bazel build //...`, so a change that breaks it fails there. Package.swift leaves it
+  out, since `swift test` runs every target it declares, and so do `just wasi-test` and the
+  Windows job; `tools/live_tests.bzl` tells `//:package_swift_test` and Xcode's "All tests" scheme
+  to do the same. Gate the live suite on the credential with
+  `.enabled(if: ProcessInfo.processInfo.environment["<VARIABLE>"]?.isEmpty == false)`, so a run
+  without it, or with it set but empty, is skipped rather than failed. Give the target at least
+  one test that runs offline too (the request a call builds, say): rules_swift's runner fails a
+  run in which no test ran ("No tests were discovered"), so a target whose tests are all skipped
+  fails without the credential. Never compare the credential in an assertion, where a failure
+  would print it. `check()` refuses a name that isn't a test target, and a live test in
+  `PERFORMANCE_TESTS` or in any simulator table (`SIMULATOR_TESTS`, `WATCH_SIMULATOR_TESTS`,
+  `TVOS_SIMULATOR_TESTS`, `VISIONOS_SIMULATOR_TESTS`) or that runs in the simulator alone.
 - Compile a target with a Swift language feature (`@_extern(c)` needs `Extern` on Swift 6.4): the
   module or test target's name and the features in `EXPERIMENTAL_FEATURES` or `UPCOMING_FEATURES`
   (`{"<Module>": ["Extern"]}`), then `just modules`. Package.swift gets

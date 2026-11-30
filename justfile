@@ -135,6 +135,19 @@ test-one target:
 filter pattern:
     {{BAZEL}} test //... --test_filter={{pattern}}
 
+# The live tests are `manual` (LIVE_TEST_TAGS), so `//...` never reaches them: they are named here.
+[doc('Run the live tests (LIVE_TESTS in scripts/modules.py) against their real services, with their credentials exported (TEST_ENVIRONMENT); `just test` never runs them')]
+live-test *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd {{PROJECT_ROOT}}
+    targets=$(python3 -c 'import sys; sys.path.insert(0, "scripts"); import modules; print(" ".join("//Tests/" + name for name in modules.LIVE_TESTS))')
+    if [[ -z "$targets" ]]; then
+        echo "No live tests: LIVE_TESTS in scripts/modules.py is empty"
+        exit 0
+    fi
+    {{BAZEL}} test $targets --test_output=all {{args}}
+
 [doc('Run the speed-reliant tests (the PerformanceTests targets) optimized (-O); the rest run in debug only')]
 test-release:
     {{BAZEL_RELEASE}} test --config=release //...

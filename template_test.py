@@ -1231,6 +1231,85 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertNotEqual(found[row].returncode, 0, row)
             self.assertIn(message, found[row].stderr, row)
 
+    def test_a_live_test_runs_only_by_name_and_only_under_bazel(self):
+        directory = self.render(self.scratch / "live-tests", "--library", "--wasm", "--windows")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text()
+                           .replace("\nTEST_TARGETS = [\n", '\nTEST_TARGETS = [\n    ("GreetingsLiveTests", ["Greetings"]),\n', 1)
+                           .replace("\nLIVE_TESTS = []\n", '\nLIVE_TESTS = ["GreetingsLiveTests"]\n', 1)
+                           .replace("\nTEST_ENVIRONMENT = {}\n", '\nTEST_ENVIRONMENT = {"GreetingsLiveTests": ["GREETINGS_TOKEN"]}\n', 1))
+        (directory / "Tests" / "GreetingsLiveTests").mkdir()
+        (directory / "Tests" / "GreetingsLiveTests" / "LiveTests.swift").write_text("import Testing\n")
+        script = ("import sys\nsys.path.insert(0, 'scripts')\nimport wasi_test\n"
+                  "print(','.join(wasi_test.all_targets()))\n"
+                  "sys.argv = ['wasi_test.py', '--targets', 'GreetingsLiveTests']\nsys.exit(wasi_test.main())\n")
+
+        generated = run(sys.executable, "scripts/modules.py", cwd=directory)
+        targets = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True)
+
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        build = (directory / "Tests" / "GreetingsLiveTests" / "BUILD.bazel").read_text()
+        library = build[build.index("swift_library(\n"):build.index("swift_test(\n")]
+        runner = build[build.index("swift_test(\n"):build.index("macos_unit_test(\n")]
+        self.assertIn('    tags = ["debug-only"],\n', library)
+        self.assertIn('    tags = ["debug-only", "manual", "requires-network", "external", "no-remote", "no-cache"],\n', runner)
+        self.assertIn('    env_inherit = ["GREETINGS_TOKEN"],\n', runner)
+        other = (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
+        self.assertIn('    tags = ["debug-only"],\n', other[other.index("swift_test(\n"):other.index("macos_unit_test(\n")])
+        self.assertNotIn("GreetingsLiveTests", (directory / "Package.swift").read_text())
+        self.assertIn('LIVE_TEST_PACKAGES = [\n    "Tests/GreetingsLiveTests",\n]\n',
+                      (directory / "tools" / "live_tests.bzl").read_text())
+        self.assertIn('if package not in SIMULATOR_TEST_PACKAGES and package not in LIVE_TEST_PACKAGES\n',
+                      (directory / "BUILD.bazel").read_text())
+        self.assertNotIn("GreetingsLiveTests", targets.stdout.splitlines()[0])
+        self.assertEqual(targets.returncode, 2)
+        self.assertIn("LIVE_TESTS in scripts/modules.py lists GreetingsLiveTests", targets.stdout)
+
+    def test_live_tests_refuses_an_unknown_target_a_performance_target_and_every_simulator_test(self):
+        row = '    ("GreetingsLiveTests", ["Greetings"]),\n'
+        live = '\nLIVE_TESTS = ["GreetingsLiveTests"]\n'
+        cases = [
+            ({live: '\nLIVE_TESTS = ["Nope"]\n'}, "LIVE_TESTS names unknown test target Nope"),
+            ({live: '\nLIVE_TESTS = ["GreetingsLiveTests", "GreetingsLiveTests"]\n'},
+             "LIVE_TESTS lists GreetingsLiveTests more than once"),
+            ({"\nPERFORMANCE_TESTS = [\n": '\nPERFORMANCE_TESTS = [\n    "GreetingsLiveTests",\n'},
+             "GreetingsLiveTests is a live test, whose speed depends on a service: leave it out of PERFORMANCE_TESTS"),
+            ({"\nSIMULATOR_TESTS = []\n": '\nSIMULATOR_TESTS = ["GreetingsLiveTests"]\n'},
+             "GreetingsLiveTests is a live test, which only its swift_test runs: leave it out of the simulator tests"),
+            ({'\nWATCH_SIMULATOR_TESTS = ["GreetingsTests"]\n': '\nWATCH_SIMULATOR_TESTS = ["GreetingsTests", "GreetingsLiveTests"]\n'},
+             "GreetingsLiveTests is a live test, which only its swift_test runs"),
+            ({'\nTVOS_SIMULATOR_TESTS = ["GreetingsTests"]\n': '\nTVOS_SIMULATOR_TESTS = ["GreetingsTests", "GreetingsLiveTests"]\n'},
+             "GreetingsLiveTests is a live test, which only its swift_test runs"),
+            ({'\nVISIONOS_SIMULATOR_TESTS = ["GreetingsTests"]\n': '\nVISIONOS_SIMULATOR_TESTS = ["GreetingsTests", "GreetingsLiveTests"]\n'},
+             "GreetingsLiveTests is a live test, which only its swift_test runs"),
+            ({row: '    ("GreetingsLiveTests", ["Greetings", "//tools/test_host:TestHostLibrary"]),\n'},
+             "GreetingsLiveTests is a live test, which only its swift_test runs"),
+        ]
+        directory = self.render(self.scratch / "live-refusals", "--library", "--simulator", "--watchos", "--tvos", "--visionos")
+        modules = directory / "scripts" / "modules.py"
+        original = (modules.read_text().replace("\nTEST_TARGETS = [\n", "\nTEST_TARGETS = [\n" + row, 1)
+                    .replace("\nLIVE_TESTS = []\n", live, 1))
+        (directory / "Tests" / "GreetingsLiveTests").mkdir()
+        (directory / "Tests" / "GreetingsLiveTests" / "LiveTests.swift").write_text("import Testing\n")
+        found = {}
+
+        modules.write_text(original)
+        accepted = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        for replacements, message in cases:
+            text = original
+            for old, new in replacements.items():
+                self.assertIn(old, text, message)
+                text = text.replace(old, new, 1)
+            modules.write_text(text)
+            found[message + repr(replacements)] = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        for replacements, message in cases:
+            result = found[message + repr(replacements)]
+            self.assertNotEqual(result.returncode, 0, replacements)
+            self.assertIn(message, result.stderr, replacements)
+
     def test_a_library_without_wasm_carries_no_non_wasi_targets(self):
         directory = self.render(self.scratch / "no-wasm-targets", "--library", "--windows")
 

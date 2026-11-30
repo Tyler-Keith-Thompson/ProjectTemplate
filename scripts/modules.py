@@ -4,9 +4,9 @@
 Package.swift, swift/Package.swift, every Sources/*/BUILD.bazel and Tests/*/BUILD.bazel, the
 umbrella module, tools/performance_tests.bzl, tools/executables.bzl, tools/examples.bzl,
 #| tools/ios.bzl (the iOS modules and simulator tests),  # simulator:line
-tools/macros.bzl and tools/swift_version.bzl are generated from the tables below, so SwiftPM
-and Bazel cannot drift. Run `just modules` after editing them. `//:package_swift_test` fails when
-Package.swift disagrees with the Bazel graph.
+tools/live_tests.bzl, tools/macros.bzl and tools/swift_version.bzl are generated from the tables
+below, so SwiftPM and Bazel cannot drift. Run `just modules` after editing them.
+`//:package_swift_test` fails when Package.swift disagrees with the Bazel graph.
 
 Modules are named after the concept they hold, with a `Module` suffix only where the module
 would otherwise share a name with its main type (`GreetingModule` would hold `Greeting`). No
@@ -183,6 +183,24 @@ HOSTED_SIMULATOR_TESTS = []
 # whole environment already, so Package.swift is unchanged.
 # {"GreetingsTests": ["TEST_DATABASE_URL"]}
 TEST_ENVIRONMENT = {}
+
+# Test targets that reach a real service over the network, by name: opt-in checks against a live API
+# that read a credential from TEST_ENVIRONMENT and skip themselves without it. Bazel alone builds
+# them. Package.swift leaves them out, since `swift test` runs every target it declares and a shell
+# that exports the credential would then reach the network. Their swift_test carries LIVE_TEST_TAGS,
+# so `bazel test //...` and `just test` never run them: name the target (`just live-test`). Their
+# library still builds under `bazel build //...`, so a change that breaks their code fails there.
+# Each needs a test that runs without the credential, as rules_swift's runner fails a target whose
+# tests were all skipped.
+# ["GreetingsLiveTests"]
+LIVE_TESTS = []
+
+# A live test's swift_test tags: `manual` leaves it out of `//...`; `requires-network` lets the
+# sandbox reach the network; `external` keeps its result out of every cache, since it depends on a
+# service and not on its inputs; `no-remote` keeps the action, whose environment holds the
+# credential, off the remote cache and executor; `no-cache` keeps it out of the local --disk_cache
+# too, which other checkouts share.
+LIVE_TEST_TAGS = ["manual", "requires-network", "external", "no-remote", "no-cache"]
 
 # Swift language features a target compiles with, by name from MODULES or TEST_TARGETS (a test
 # target's speed-reliant target, PERFORMANCE_TESTS, takes its features too). EXPERIMENTAL_FEATURES
@@ -764,6 +782,14 @@ def check():
             assert re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable), \
                 f"TEST_ENVIRONMENT gives {name} {variable!r}, which isn't an environment variable's name"
             assert variables.count(variable) == 1, f"TEST_ENVIRONMENT lists {variable} for {name} more than once"
+    simulated = {name for _, _, table, _, _ in apple_simulator_platforms() for name in table}
+    for name in LIVE_TESTS:
+        assert name in dict(TEST_TARGETS), f"LIVE_TESTS names unknown test target {name}"
+        assert LIVE_TESTS.count(name) == 1, f"LIVE_TESTS lists {name} more than once"
+        assert name not in PERFORMANCE_TESTS, \
+            f"{name} is a live test, whose speed depends on a service: leave it out of PERFORMANCE_TESTS"
+        assert not simulator_test(name) and name not in simulated, \
+            f"{name} is a live test, which only its swift_test runs: leave it out of the simulator tests"
     check_language_features(names)
     # !simulator:begin
     # The root BUILD.bazel leaves iOS modules out of the docs and //:package_swift_test through
@@ -1127,8 +1153,9 @@ def umbrella_modules():
 
 
 def package_tests():
-    """TEST_TARGETS that Package.swift declares: every one but those run in the simulator alone."""
-    return [t for t in TEST_TARGETS if not simulator_only(t[0])]
+    """TEST_TARGETS that Package.swift declares: every one but those run in the simulator alone and
+    the live tests (LIVE_TESTS)."""
+    return [t for t in TEST_TARGETS if not simulator_only(t[0]) and t[0] not in LIVE_TESTS]
 
 
 def package_dependencies():
@@ -1843,6 +1870,9 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
     `environment` names the TEST_ENVIRONMENT entry its runners inherit, `name` by default."""
     env_attr = env_inherit_attr(environment or name)
     tags_attr = f"    tags = {tags},\n".replace("'", '"') if tags else ""
+    # A live test's runner alone carries LIVE_TEST_TAGS: its library still builds with `//...`.
+    test_tags = tags + (LIVE_TEST_TAGS if name in LIVE_TESTS else [])
+    test_tags_attr = f"    tags = {test_tags},\n".replace("'", '"') if test_tags else ""
     # SnapshotTesting finds a reference beside the test file through #filePath, which Bazel makes
     # relative to the workspace, and a test runs from its runfiles: so the references go in them.
     # A test target's fixtures (RESOURCES) are a bundle of their own, found by `Bundle.module`.
@@ -1879,7 +1909,7 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
         f"{env_attr}"
         f"{test_executables_attrs(name)}"
         f'    size = "{size}",\n'
-        f"{tags_attr}"
+        f"{test_tags_attr}"
         f"{compatible_attr}"
         f'    deps = [":{name}Library"],\n'
         ")\n\n"
@@ -2153,6 +2183,16 @@ def performance_tests_bzl():
     )
 
 
+def live_tests_bzl():
+    packages = "".join(f'    "Tests/{name}",\n' for name in LIVE_TESTS)
+    return (
+        '"""GENERATED by scripts/modules.py (LIVE_TESTS) — edit the list there, then run `just modules`."""\n\n'
+        "# The test packages that reach a live service, which Package.swift leaves out: the root\n"
+        "# BUILD.bazel leaves them out of //:package_swift_test and the Xcode project's \"All tests\" scheme.\n"
+        f"LIVE_TEST_PACKAGES = [\n{packages}]\n"
+    )
+
+
 def executables_bzl():
     packages = "".join(f'    "Sources/{e[0]}",\n' for e in EXECUTABLES)
     return (
@@ -2322,6 +2362,7 @@ def main():
     write(os.path.join(ROOT, "tools", "examples.bzl"), examples_bzl())
     write(os.path.join(ROOT, "tools", "macros.bzl"), macros_bzl())
     write(os.path.join(ROOT, "tools", "performance_tests.bzl"), performance_tests_bzl())
+    write(os.path.join(ROOT, "tools", "live_tests.bzl"), live_tests_bzl())
     names = [m[0] for m in umbrella_modules()]
     if umbrella():
         directory = os.path.join(ROOT, "Sources", PROJECT)

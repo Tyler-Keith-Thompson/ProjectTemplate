@@ -47,10 +47,10 @@ SCRATCH = os.path.join(ROOT, ".build", "wasm")
 
 
 def all_targets():
-    """Every test target the WebAssembly run builds, performance ones included: all but those
-    NON_WASI_TARGETS leaves out."""
+    """Every test target the WebAssembly run builds, performance ones included: those Package.swift
+    declares (not the simulator-only or live ones) but those NON_WASI_TARGETS leaves out."""
     names = []
-    for name, _ in modules.TEST_TARGETS:
+    for name, _ in modules.package_tests():
         if name in modules.NON_WASI_TARGETS:
             continue
         names.append(name)
@@ -211,6 +211,10 @@ def main():
     left_out = [target for target in targets if target in modules.NON_WASI_TARGETS]
     if left_out:
         print(f"NON_WASI_TARGETS in scripts/modules.py leaves out {', '.join(left_out)}: the WebAssembly run doesn't build them")
+        return 2
+    live = [target for target in targets if target in modules.LIVE_TESTS]
+    if live:
+        print(f"LIVE_TESTS in scripts/modules.py lists {', '.join(live)}: Package.swift leaves live tests out, so the WebAssembly run doesn't build them")
         return 2
     unknown = [target for target in targets if target not in all_targets()]
     if unknown:
