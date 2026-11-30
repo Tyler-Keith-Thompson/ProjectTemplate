@@ -2615,6 +2615,54 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertIn(url, (directory / "swift" / "Package.swift").read_text(), label)
             self.assertIn("https://github.com/Tyler-Keith-Thompson/SwiftPRNG", (directory / "Package.swift").read_text(), label)
 
+    def test_package_swift_declares_an_apple_only_package_and_its_products_on_an_apple_host_alone(self):
+        directory = self.render(self.scratch / "apple-only-package", "--library")
+        modules = directory / "scripts" / "modules.py"
+        row = '    ("apollo-ios", "https://github.com/apollographql/apollo-ios", "2.5.0"),\n'
+        modules.write_text(modules.read_text()
+                           .replace("PACKAGES = [\n", "PACKAGES = [\n" + row, 1)
+                           .replace("APPLE_ONLY_PACKAGES = []", 'APPLE_ONLY_PACKAGES = ["apollo-ios"]', 1)
+                           .replace('("GreetingsTests", ["Greetings", ', '("GreetingsTests", ["Greetings", "apollo-ios/ApolloAPI", ', 1)
+                           .replace("TEST_SUPPORT_DEPENDENCIES = []", 'TEST_SUPPORT_DEPENDENCIES = ["apollo-ios/Apollo"]', 1))
+        package = '.package(url: "https://github.com/apollographql/apollo-ios", from: "2.5.0"),'
+        expected_apple_host = ("#if canImport(Darwin)\nlet appleOnlyDependencies: [Package.Dependency] = [\n"
+                               f"    {package}\n]\n\n"
+                               "func appleOnly(_ products: Target.Dependency...) -> [Target.Dependency] { products }\n"
+                               "#else\nlet appleOnlyDependencies: [Package.Dependency] = []\n\n"
+                               "func appleOnly(_ products: Target.Dependency...) -> [Target.Dependency] { [] }\n#endif\n")
+        expected_dependencies = '    .package(url: "https://github.com/Tyler-Keith-Thompson/SwiftPRNG", .upToNextMinor(from: "0.0.1")),\n] + appleOnlyDependencies\n'
+        expected_test = ('.product(name: "Sampling", package: "swiftprng")] + appleOnly(.product(name: "ApolloAPI", '
+                         'package: "apollo-ios", condition: .when(platforms: applePlatforms))), exclude:')
+        expected_support = ('dependencies: appleOnly(.product(name: "Apollo", package: "apollo-ios", '
+                            'condition: .when(platforms: applePlatforms))), path:')
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        actual = (directory / "Package.swift").read_text()
+        self.assertIn(expected_apple_host, actual)
+        self.assertEqual(actual.count(package), 1)
+        self.assertIn(expected_dependencies, actual)
+        self.assertIn(expected_test, actual)
+        self.assertIn(expected_support, actual)
+
+    def test_package_swift_with_only_apple_only_packages_takes_its_dependencies_from_the_apple_host(self):
+        directory = self.render(self.scratch / "apple-only-packages-alone", "--library")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        packages = original[original.index("PACKAGES = [\n"):original.index("\n]\n", original.index("PACKAGES = [\n")) + 3]
+        row = 'PACKAGES = [\n    ("apollo-ios", "https://github.com/apollographql/apollo-ios", "2.5.0"),\n]\n'
+        modules.write_text(original.replace(packages, row, 1)
+                           .replace("APPLE_ONLY_PACKAGES = []", 'APPLE_ONLY_PACKAGES = ["apollo-ios"]', 1)
+                           .replace('("GreetingsTests", ["Greetings", TEST_SUPPORT, "swift-property-based/PropertyBased", "swiftprng/Generators", "swiftprng/Sampling"]),',
+                                    '("GreetingsTests", ["Greetings", TEST_SUPPORT, "apollo-ios/ApolloAPI"]),', 1))
+        expected = "let dependencies: [Package.Dependency] = appleOnlyDependencies\n"
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(expected, (directory / "Package.swift").read_text())
+
     def test_package_swift_declares_a_package_only_the_test_support_target_uses(self):
         directory = self.render(self.scratch / "support-only-package", "--library")
         modules = directory / "scripts" / "modules.py"

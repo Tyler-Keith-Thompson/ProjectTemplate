@@ -134,8 +134,10 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
 - A package whose main module takes the project's name (`import ProjectName` is the library
   itself) lists it in `MODULES`; the generator then writes no umbrella.
 - A package only Apple platforms build (Objective-C, a wrapper of an Apple framework) goes in
-  `APPLE_ONLY_PACKAGES` too: its products are linked on Apple platforms only, so the targets still
-  build on Linux, and the code that uses them sits under `#if canImport(...)`.
+  `APPLE_ONLY_PACKAGES` too. Package.swift declares it only on an Apple host, since SwiftPM builds
+  every declared package's plugins and an Apple-only package's may not build on Linux, and links
+  its products on Apple platforms only. So the targets still build on Linux, and the code that uses
+  them sits under `#if canImport(...)`.
 <!-- wasi:begin -->
 - A package that builds everywhere but WebAssembly (one on NIOPosix: Hummingbird, Vapor) goes in
   `NON_WASI_PACKAGES` too: its products are linked on every other platform, so the package still

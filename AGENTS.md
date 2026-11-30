@@ -402,8 +402,8 @@ one, built for macOS by Bazel and for every platform by SwiftPM.
 - **Linux builds them empty.** SwiftUI is on Apple platforms alone, and anyone who depends on the <!-- !ci:line -->
   package can build it on Linux, so a view module's sources sit under <!-- !ci:line -->
   `#if canImport(SwiftUI)` and its tests under `#if os(macOS)`. The view-test packages
-  (ViewInspector, SnapshotTesting, IssueReporting) are in `APPLE_ONLY_PACKAGES`, so Linux links
-  none of them, and a test target of views alone is in `APPLE_ONLY_TESTS`, so Bazel skips it off
+  (ViewInspector, SnapshotTesting, IssueReporting) are in `APPLE_ONLY_PACKAGES`, so Package.swift
+  declares them on an Apple host alone and Linux builds none of them, and a test target of views alone is in `APPLE_ONLY_TESTS`, so Bazel skips it off
   macOS rather than fail a run of no tests.
   The DocC workflow runs on macOS, so the published site documents the views; the rest of CI <!-- ci:line -->
   stays on Linux. <!-- ci:line -->
