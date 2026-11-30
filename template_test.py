@@ -2888,5 +2888,33 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertTrue((directory / "Sources" / "App" / "Routes.swift").is_file())
 
 
+class BuildingBlocksTests(unittest.TestCase):
+    # The owner's specialist guides live on the owner's machines alone, so CI and other contributors
+    # skip this; it catches a new library whose guide exists before its row does.
+    SPECIALISTS = pathlib.Path.home() / ".claude" / "specialists"
+    OWNER = "github.com/Tyler-Keith-Thompson/"
+    NOT_LIBRARIES = {"ProjectTemplate"}
+
+    def test_every_library_with_an_owner_specialist_guide_has_a_building_blocks_row(self):
+        if not self.SPECIALISTS.is_dir():
+            self.skipTest(f"{self.SPECIALISTS} is absent")
+        table = (TEMPLATE / "docs" / "agents" / "building-blocks.md").read_text()
+        rows = set(re.findall(r"^\| \[?([^|\]]+?)\]?(?:\([^)]*\))? \|", table, re.M))
+        expected = set()
+        for guide in sorted(self.SPECIALISTS.glob("*.md")):
+            frontmatter = guide.read_text().split("---", 2)[1] if guide.read_text().startswith("---") else ""
+            library = re.search(r"^library: *(.+)$", frontmatter, re.M)
+            remotes = re.search(r"^remotes: *(\[.*\])$", frontmatter, re.M)
+            if library is None or library.group(1).strip() in self.NOT_LIBRARIES:
+                continue
+            urls = json.loads(remotes.group(1)) if remotes else []
+            if all(url.startswith(self.OWNER) for url in urls):
+                expected.add(library.group(1).strip())
+
+        actual = expected - rows
+
+        self.assertEqual(actual, set(), "add a row to docs/agents/building-blocks.md for each")
+
+
 if __name__ == "__main__":
     unittest.main()

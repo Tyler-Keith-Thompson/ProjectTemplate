@@ -440,10 +440,16 @@ one, built for macOS by Bazel and for every platform by SwiftPM.
 
 The owner's own libraries come first under "Don't reinvent the wheel" (House rules), before
 hand-written code or a third-party package for the same job: Grafluent (graphs and their
-algorithms), GrafluentCollections (sorted and prefix-sum collections), SwiftPRNG (seeded
-randomness), DependencyInjection and Afluent (async pipelines).
-DebugDrawer holds an app's debug-only tools, as plugins. <!-- swiftui:line -->
-`docs/agents/building-blocks.md` says what each holds, its products and how to add one.
+algorithms), GrafluentCollections (sorted, prefix, spatial and cache collections), SwiftPRNG
+(seeded randomness), DependencyInjection, Afluent (async pipelines), ECS (entity component
+systems), EventSimulation (discrete-event simulation), LinkerSets (discovery across modules),
+DistributedAppLifecycle (lifecycle events for every module), Either, GlobalStateManagement,
+RESTService and SSEService (HTTP and server-sent events), GraphQLService, ExperimentationService
+(feature flags and experiments), Traffluent (typed analytics) and BenchmarkHarness (stable
+benchmark counts).
+DebugDrawer holds an app's debug-only tools, as plugins, and Laminar its multi-step flows. <!-- swiftui:line -->
+`docs/agents/building-blocks.md` says what each holds, its products, which are private or not yet
+published, and how to add a new one.
 
 Their conventions carry over: value types, typed errors, `checked:` spellings that throw where <!-- performance:line -->
 the plain spelling traps, tests with Swift Testing. <!-- performance:line -->
