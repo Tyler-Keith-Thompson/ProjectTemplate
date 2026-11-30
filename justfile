@@ -127,7 +127,7 @@ test:
 #|     {{BAZEL}} run //Apps/ProjectName
 # ios:end
 
-[doc('Run one test target, e.g. just test-one //Tests/GreetingsTests')]
+[doc('Run one test target, e.g. just test-one //Tests/<Module>Tests')]
 test-one target:
     {{BAZEL}} test {{target}}
 
@@ -183,13 +183,13 @@ docs:
     cp -RL {{PROJECT_ROOT}}/bazel-bin/docs {{PROJECT_ROOT}}/.build/docs && chmod -R u+w {{PROJECT_ROOT}}/.build/docs
 
 # mutation:begin
-[doc('Mutation testing: plant the bugs in scripts/mutants/<Module>.py and check the tests catch each, e.g. just mutate Greetings, or just mutate Greetings --all')]
+[doc('Mutation testing: plant the bugs in scripts/mutants/<Module>.py and check the tests catch each, e.g. just mutate <Module>, or just mutate <Module> --all')]
 mutate module *args="":
     python3 {{PROJECT_ROOT}}/scripts/mutate.py {{module}} {{args}}
 # mutation:end
 
 # fuzz:begin
-[doc('Fuzz with libFuzzer, time-boxed (a swift.org toolchain through swiftly; Fuzz/README.md), e.g. just fuzz, or just fuzz FuzzGreetings -t 600')]
+[doc('Fuzz with libFuzzer, time-boxed (a swift.org toolchain through swiftly; Fuzz/README.md), e.g. just fuzz, or just fuzz Fuzz<Module> -t 600')]
 fuzz *args="":
     python3 {{PROJECT_ROOT}}/scripts/fuzz.py run {{args}}
 
@@ -197,19 +197,19 @@ fuzz *args="":
 fuzz-regress *args="":
     python3 {{PROJECT_ROOT}}/scripts/fuzz.py regress {{args}}
 
-[doc('Replay and minimize one crash, e.g. just fuzz-repro FuzzGreetings Fuzz/Crashes/FuzzGreetings/crash-…')]
+[doc('Replay and minimize one crash, e.g. just fuzz-repro Fuzz<Module> Fuzz/Crashes/Fuzz<Module>/crash-…')]
 fuzz-repro target input:
     python3 {{PROJECT_ROOT}}/scripts/fuzz.py repro {{target}} {{input}}
 # fuzz:end
 
 # differential:begin
-[doc('Differential testing against reference implementations (Differential/README.md; needs uv), e.g. just diff, just diff --module Greetings, or just diff --cases 20000 --seed 7')]
+[doc('Differential testing against reference implementations (Differential/README.md; needs uv), e.g. just diff, just diff --module <Module>, or just diff --cases 20000 --seed 7')]
 diff *args="":
     python3 {{PROJECT_ROOT}}/scripts/differential.py {{args}}
 # differential:end
 
 # wasm:begin
-[doc('SwiftPM tests on wasm32-wasi under wasmtime, a 32-bit Int, in groups of targets, e.g. just wasi-test, just wasi-test -c release, just wasi-test --targets GreetingsTests, or just wasi-test --executables (WASI_EXECUTABLES alone)')]
+[doc('SwiftPM tests on wasm32-wasi under wasmtime, a 32-bit Int, in groups of targets, e.g. just wasi-test, just wasi-test -c release, just wasi-test --targets <Module>Tests, or just wasi-test --executables (WASI_EXECUTABLES alone)')]
 wasi-test *args="":
     python3 -u {{PROJECT_ROOT}}/scripts/wasi_test.py {{args}}
 # wasm:end
@@ -267,7 +267,7 @@ BENCHMARK_HARNESS := env("BENCHMARK_HARNESS", home_directory() / "workspace" / "
 
 # The benchmark recipes pass their arguments as "$@" ([positional-arguments]), not {{args}}, which
 # just joins with spaces: a --filter regex such as "BASELINE raw write" stays one argument.
-[doc('Run the benchmarks, e.g. just bench, or just bench --target GreetingsBenchmarks')]
+[doc('Run the benchmarks, e.g. just bench, or just bench --target <Module>Benchmarks')]
 [positional-arguments]
 bench *args:
     cd {{PROJECT_ROOT}}/Benchmarks && {{SWIFT}} package --allow-writing-to-package-directory benchmark "$@"

@@ -2785,6 +2785,16 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn(expected_manifest, (directory / "Package.swift").read_text())
         self.assertIn(expected_label, (directory / "Sources" / "GreetingsMacros" / "BUILD.bazel").read_text())
 
+    def test_no_recipe_doc_names_the_example_module_which_a_project_replaces(self):
+        directory = self.render(self.scratch / "recipe-docs", "--library", "--wasm", "--mutation", "--fuzz",
+                                "--differential", "--benchmarks")
+        expected = []
+
+        actual = [line for line in (directory / "justfile").read_text().splitlines()
+                  if line.startswith("[doc(") and "Greetings" in line]
+
+        self.assertEqual(actual, expected)
+
     def test_a_compile_failure_test_finds_a_generated_module_maps_headers_relative_to_the_execution_root(self):
         directory = self.render(self.scratch / "compile-failure-clang", "--library")
         rule = (directory / "tools" / "compile_failure_test.bzl").read_text()
