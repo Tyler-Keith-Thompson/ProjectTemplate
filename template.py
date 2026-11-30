@@ -414,6 +414,7 @@ def merge(project, base, new, base_label, new_label):
         if conflicts == 0:
             report["duplicated"].extend(f"{relative}: {line.strip()}"
                                         for line in duplicated_lines(before, theirs.read_text(), current.read_text()))
+    report["duplicated"].extend(redeclared_types(project, [path for path in report["added"] if path.endswith(".swift")]))
     return report
 
 
@@ -468,6 +469,54 @@ def duplicated_lines(project, template, merged):
     return [line for line in merged_counts
             if re.search(r"[A-Za-z0-9]", line)
             and merged_counts[line] > max(project_counts[line], template_counts[line])]
+
+
+# A type declared at file scope: unindented, after its attributes and modifiers. Extensions are left
+# out, since a module may extend a type in any number of files.
+TOP_LEVEL_TYPE = re.compile(
+    r"^(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private|open|final|indirect|nonisolated)\s+)*"
+    r"(?:struct|class|enum|protocol|actor|typealias)\s+(\w+)",
+    re.M)
+
+
+def module_root(relative):
+    """The directory whose Swift files share one namespace with `relative`'s: the module's
+    (`Sources/<Module>`, `Tests/<Target>`, `Plugins/<Plugin>`, and the same under a nested package
+    such as `Fuzz/` or `Examples/`), else the file's own directory."""
+    parts = pathlib.PurePosixPath(relative).parts
+    for index, part in enumerate(parts[:-2]):
+        if part in ("Sources", "Tests", "Plugins"):
+            # A test target's Performance directory is a target of its own (PERFORMANCE_TESTS).
+            end = index + 3 if part == "Tests" and parts[index + 2:-1][:1] == ("Performance",) else index + 2
+            return pathlib.PurePosixPath(*parts[:end])
+    return pathlib.PurePosixPath(relative).parent
+
+
+def redeclared_types(project, added):
+    """For each Swift file in `added` (paths relative to `project`), the top-level types it declares
+    that another Swift file of its module already declares, as report lines.
+
+    The template can move a declaration into a file of its own that a project had ported by hand
+    into an existing file. The new file arrives as Added, with no conflict, and the module then
+    fails to build with an invalid redeclaration."""
+    found = []
+    for relative in added:
+        root = module_root(relative)
+        names = TOP_LEVEL_TYPE.findall((project / relative).read_text())
+        if not names:
+            continue
+        declared = {}
+        in_module = {"Sources", "Tests", "Plugins"} & set(root.parts)
+        candidates = (project / root).rglob("*.swift") if in_module else (project / root).glob("*.swift")
+        for other in sorted(candidates):
+            other_relative = other.relative_to(project).as_posix()
+            if other_relative == relative or not other.is_file() or module_root(other_relative) != root:
+                continue
+            for name in TOP_LEVEL_TYPE.findall(other.read_text(errors="replace")):
+                declared.setdefault(name, other_relative)
+        found.extend(f"{relative}: {name} (also declared in {declared[name]})"
+                     for name in dict.fromkeys(names) if name in declared)
+    return found
 
 
 def update(arguments):

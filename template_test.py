@@ -3012,6 +3012,37 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("the plugin OtherMacros depends on the example module Support, so it must be in EXAMPLE_MODULES", actual["example"])
         self.assertEqual(listed.returncode, 0, listed.stderr)
 
+    def test_update_reports_an_added_swift_file_declaring_a_type_the_module_already_declares(self):
+        # The project ported a type by hand to the bottom of a file; the template later moves that
+        # type into a file of its own and changes the original file too.
+        project = self.project("redeclared", {}, "--library")
+        ported = "\n/// Ported by hand.\npublic struct Salutation: Sendable {}\n"
+        greeting = project / "Sources" / "Greetings" / "Greeting.swift"
+        greeting.write_text(greeting.read_text() + ported)
+        git("commit", "-q", "-am", "port Salutation", cwd=project)
+        git("checkout", "-q", "-b", "moves-salutation", cwd=self.template)
+        template_greeting = self.template / "Sources" / "Greetings" / "Greeting.swift"
+        template_greeting.write_text("// A note at the top.\n" + template_greeting.read_text())
+        (self.template / "Sources" / "Greetings" / "Salutation.swift").write_text(
+            "/// A salutation.\n@frozen\npublic struct Salutation: Sendable {}\n")
+        (self.template / "Sources" / "Greetings" / "Valediction.swift").write_text(
+            "/// A valediction.\npublic enum Valediction {}\n\nextension Salutation {}\n")
+        git("add", "-A", cwd=self.template)
+        git("commit", "-q", "-m", "Salutation and Valediction in files of their own", cwd=self.template)
+        after = git("rev-parse", "HEAD", cwd=self.template)
+        git("checkout", "-q", "main", cwd=self.template)
+
+        result = self.template_py("update", str(project), "--to", after)
+
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("CONFLICTS", result.stdout)
+        self.assertIn("Greeting.swift", result.stdout.split("Merged cleanly:", 1)[-1].split("\n\n", 1)[0])
+        duplicates = result.stdout.split("DUPLICATES:", 1)[-1].split("\n\n", 1)[0].split("Kept:", 1)[0]
+        self.assertIn("Sources/Greetings/Salutation.swift: Salutation (also declared in Sources/Greetings/Greeting.swift)",
+                      duplicates)
+        self.assertNotIn("Valediction", duplicates)
+        self.assertTrue((project / "Sources" / "Greetings" / "Valediction.swift").is_file())
+
     def test_update_reports_a_table_the_project_already_defines_and_never_leaves_the_empty_one_in_effect(self):
         # The template before it had MACROS: the stock file without its assignment.
         modules = self.template / "scripts" / "modules.py"
