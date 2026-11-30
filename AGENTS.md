@@ -207,7 +207,8 @@ watchOS's arm64_32 and wasm32 have a 32-bit `Int`; `just wasi-test` runs the sui
 changing what runs on WASI, or when a test fails only there, read `docs/agents/wasm.md`: how the
 script builds and runs, and what WASI can't do (exit tests, threads, time limits, resource lookups
 in subdirectories, packages on NIOPosix). An executable runs there through `WASI_EXECUTABLES`
-(`scripts/modules.py`), which compares its output and exit status.
+(`scripts/modules.py`), which compares its output and exit status. A module that can't build for
+WASI goes in `NON_WASI_TARGETS`, with its tests and dependents, rather than behind `#if` in every file.
 CI runs the same script in `.github/workflows/WASI.yml`. <!-- ci:line -->
 <!-- wasm:end -->
 

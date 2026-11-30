@@ -47,8 +47,12 @@ SCRATCH = os.path.join(ROOT, ".build", "wasm")
 
 
 def all_targets():
+    """Every test target the WebAssembly run builds, performance ones included: all but those
+    NON_WASI_TARGETS leaves out."""
     names = []
     for name, _ in modules.TEST_TARGETS:
+        if name in modules.NON_WASI_TARGETS:
+            continue
         names.append(name)
         if name in modules.PERFORMANCE_TESTS:
             names.append(modules.performance_target(name))
@@ -204,6 +208,10 @@ def main():
         if not args.targets else []
     # A name Package.swift doesn't declare would build nothing and run nothing, and the run would
     # still pass.
+    left_out = [target for target in targets if target in modules.NON_WASI_TARGETS]
+    if left_out:
+        print(f"NON_WASI_TARGETS in scripts/modules.py leaves out {', '.join(left_out)}: the WebAssembly run doesn't build them")
+        return 2
     unknown = [target for target in targets if target not in all_targets()]
     if unknown:
         print(f"Unknown test targets: {', '.join(unknown)} (TEST_TARGETS in scripts/modules.py: {', '.join(all_targets())})")

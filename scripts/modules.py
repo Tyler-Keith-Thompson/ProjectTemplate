@@ -108,6 +108,15 @@ APPLE_ONLY_PACKAGES = []  # !views:line
 NON_WASI_PACKAGES = []
 
 # wasi:end
+# wasm:begin
+# Modules, executables and test targets the WebAssembly test run (`just wasi-test`) doesn't build, by
+# name: with <PROJECT>_WASI_TESTS set, Package.swift leaves them out with their products and
+# performance tests, the umbrella doesn't import them on WASI, and scripts/wasi_test.py runs none of
+# their tests. Anything that depends on one must be listed too. Bazel never builds for WASI, so this
+# changes no BUILD.bazel.
+NON_WASI_TARGETS = []
+
+# wasm:end
 # windows:begin
 # What the Windows job (.github/workflows/Windows.yml) leaves out. SwiftPM builds and tests the
 # package there; Bazel never builds for Windows, so neither table changes a BUILD.bazel.
@@ -814,6 +823,20 @@ def check():
         assert name in packages, f"NON_WASI_PACKAGES names unknown package {name}"
         assert name not in APPLE_ONLY_PACKAGES, f"{name} is Apple-only, which already leaves WASI out"
     # wasi:end
+    # wasm:begin
+    wasi_targets = [m[0] for m in package_modules()] + [e[0] for e in EXECUTABLES] + [t[0] for t in package_tests()]
+    for name in NON_WASI_TARGETS:
+        assert name in wasi_targets, \
+            f"NON_WASI_TARGETS names {name}, which is no module, executable or test target Package.swift declares"
+        assert name not in WASI_EXECUTABLES, f"WASI_EXECUTABLES runs {name}, which NON_WASI_TARGETS leaves out of WASI"
+    for name, deps in ([(m[0], m[3]) for m in package_modules() + MACROS] + [(e[0], e[2]) for e in EXECUTABLES]
+                       + package_tests() + [(TEST_SUPPORT, TEST_SUPPORT_DEPENDENCIES)]):
+        if name in NON_WASI_TARGETS:
+            continue
+        for d in deps:
+            assert d not in NON_WASI_TARGETS, \
+                f"{name} depends on {d}, which NON_WASI_TARGETS leaves out of WASI: list {name} there too"
+    # wasm:end
     # windows:begin
     for name in NON_WINDOWS_PACKAGES:
         assert name in packages, f"NON_WINDOWS_PACKAGES names unknown package {name}"
@@ -1071,15 +1094,17 @@ def semantic_version(text):
     return tuple(int(part) for part in match.groups()) if match else None
 
 
-# windows:begin
 def umbrella_import(name):
-    """The umbrella's import of module `name`, left out on Windows when NON_WINDOWS_TARGETS lists it."""
-    if name in NON_WINDOWS_TARGETS:
-        return f"#if !os(Windows)\n@_exported import {name}\n#endif\n"
+    """The umbrella's import of module `name`, left out on the platforms whose build leaves the module
+    out (the NON_<PLATFORM>_TARGETS tables)."""
+    platforms = []
+    platforms += ["WASI"] if name in NON_WASI_TARGETS else []  # wasm:line
+    platforms += ["Windows"] if name in NON_WINDOWS_TARGETS else []  # windows:line
+    if platforms:
+        return f"#if {' && '.join(f'!os({p})' for p in platforms)}\n@_exported import {name}\n#endif\n"
     return f"@_exported import {name}\n"
 
 
-# windows:end
 def umbrella():
     """Whether the package has a generated umbrella module: unless MODULES lists the project's name."""
     return PROJECT not in [m[0] for m in MODULES]
@@ -1305,6 +1330,16 @@ def package_swift():
             "",
         ]
     # wasi:end
+    # wasm:begin
+    if NON_WASI_TARGETS:
+        left_out = NON_WASI_TARGETS + [performance_target(t) for t in NON_WASI_TARGETS if t in PERFORMANCE_TESTS]
+        lines += [
+            "// The targets the WebAssembly test run doesn't build (NON_WASI_TARGETS in scripts/modules.py):",
+            "// with wasiTests set the package leaves them out, with their products.",
+            "let nonWASITargets: Set<String> = wasiTests == nil ? [] : [" + ", ".join(f'"{t}"' for t in left_out) + "]",
+            "",
+        ]
+    # wasm:end
     # windows:begin
     if NON_WINDOWS_PACKAGES:
         lines += [
@@ -1387,17 +1422,16 @@ def package_swift():
         lines.append(f'    .plugin(name: "{name}", capability: .command(intent: {intent}{permissions}){exclude_arg(f"Plugins/{name}")}),')
     all_deps = ", ".join(f'"{m[0]}"' for m in umbrella_modules())
     support_deps_arg = f"dependencies: {spm_deps(TEST_SUPPORT_DEPENDENCIES)}, " if TEST_SUPPORT_DEPENDENCIES else ""
-    # windows:begin
     umbrella_deps = f"[{all_deps}]"
-    if set(NON_WINDOWS_TARGETS) & {m[0] for m in umbrella_modules()}:
-        umbrella_deps += ".filter { !nonWindowsTargets.contains($0) }.map { Target.Dependency.target(name: $0) }"
-    # windows:end
+    umbrella_sets = left_out_sets({m[0] for m in umbrella_modules()})
+    if umbrella_sets:
+        umbrella_deps += (".filter { " + " && ".join(f"!{s}.contains($0)" for s in umbrella_sets)
+                          + " }.map { Target.Dependency.target(name: $0) }")
     if umbrella():
         lines += [
             "",
             f"    // Umbrella: `import {PROJECT}` imports every module.",
-            f'    .target(name: "{PROJECT}", dependencies: {umbrella_deps}, exclude: bazelFiles),',  # windows:line
-            #| f'    .target(name: "{PROJECT}", dependencies: [{all_deps}], exclude: bazelFiles),',  # !windows:line
+            f'    .target(name: "{PROJECT}", dependencies: {umbrella_deps}, exclude: bazelFiles),',
         ]
     lines += [
         "",
@@ -1426,25 +1460,31 @@ def package_swift():
         f'    name: "{PROJECT}",',
         "    // Keep in step with .bazelrc's --macos_minimum_os.",
         f"    platforms: {PLATFORMS},",
-        f"    products: {product_list()},",  # windows:line
-        #| "    products: products,",  # !windows:line
+        f"    products: {product_list()},",
         "    dependencies: dependencies,",
-        f"    targets: {target_list()}",  # windows:line
-        # !windows:begin
-        #| "    targets: targets.filter { $0.type != .test || wasiTests?.contains($0.name) ?? true }",  # wasm:line
-        #| "    targets: targets",  # !wasm:line
-        # !windows:end
+        f"    targets: {target_list()}",
         ")",
         "",
     ]
     return "\n".join(lines)
 
 
-# windows:begin
+def left_out_sets(names=None):
+    """The manifest's sets of targets a build leaves out (non<Platform>Targets), one for each
+    NON_<PLATFORM>_TARGETS table that lists any of `names` (every target when None)."""
+    sets = []
+    if NON_WASI_TARGETS and (names is None or set(NON_WASI_TARGETS) & names):  # wasm:line
+        sets.append("nonWASITargets")  # wasm:line
+    if NON_WINDOWS_TARGETS and (names is None or set(NON_WINDOWS_TARGETS) & names):  # windows:line
+        sets.append("nonWindowsTargets")  # windows:line
+    return sets
+
+
 def product_list():
-    """The manifest's expression for the products it offers: `products`, less those of the targets
-    Windows leaves out (NON_WINDOWS_TARGETS)."""
-    return "products.filter { !nonWindowsTargets.contains($0.name) }" if NON_WINDOWS_TARGETS else "products"
+    """The manifest's expression for the products it offers: `products`, less those of the targets a
+    build leaves out (left_out_sets)."""
+    sets = left_out_sets()
+    return "products.filter { " + " && ".join(f"!{s}.contains($0.name)" for s in sets) + " }" if sets else "products"
 
 
 def target_list():
@@ -1452,14 +1492,12 @@ def target_list():
     declares fewer (the WebAssembly tests' and Windows')."""
     filters = []
     filters.append("$0.type != .test || wasiTests?.contains($0.name) ?? true")  # wasm:line
-    if NON_WINDOWS_TARGETS:
-        filters.append("!nonWindowsTargets.contains($0.name)")
+    filters += [f"!{s}.contains($0.name)" for s in left_out_sets()]
     if len(filters) > 1:
         return "targets.filter { " + " && ".join(f"({f})" for f in filters) + " }"
     return f"targets.filter {{ {filters[0]} }}" if filters else "targets"
 
 
-# windows:end
 def dependency_manifest():
     deps = "".join(f'        .package(url: "{url}", {requirement(version)}),\n' for _, url, version in PACKAGES)
     return (
@@ -2292,8 +2330,7 @@ def main():
                                                              linked=NON_UMBRELLA_MODULES))
         write(os.path.join(directory, f"{PROJECT}.swift"),
               f"// GENERATED by scripts/modules.py.\n//\n// Umbrella: `import {PROJECT}` imports every module.\n\n"
-              + "".join(umbrella_import(n) for n in names))  # windows:line
-              #| + "".join(f"@_exported import {n}\n" for n in names))  # !windows:line
+              + "".join(umbrella_import(n) for n in names))
     write(os.path.join(ROOT, "swift", "Package.swift"), dependency_manifest())
     #| write(os.path.join(ROOT, "tools", "ios.bzl"), ios_bzl())  # simulator:line
     #| write(os.path.join(ROOT, "Firmware", "BUILD.bazel"), firmware_build_bazel())  # embedded:line

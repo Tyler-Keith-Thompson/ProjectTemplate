@@ -74,3 +74,11 @@ ends it, such as a service whose completion shuts the group down, and pin the wh
 - A dependency that doesn't build for WASI (NIOPosix and what sits on it) fails the whole build.
   List its package in `NON_WASI_PACKAGES` (`scripts/modules.py`), and put the code and tests that
   use it under `#if canImport(<its module>)`.
+- A module that can't build for WASI at all (a network client on swift-nio-ssl, code calling
+  `pthread_self`) goes in `NON_WASI_TARGETS` (`scripts/modules.py`), with its test targets and
+  everything that depends on it; `just modules` refuses a dependent left out of the list. The
+  WebAssembly run then leaves them out of the manifest with their products and performance tests,
+  the umbrella imports them under `#if !os(WASI)`, and `just wasi-test` runs none of their tests.
+  Bazel and every other platform still build them. A README example test that uses one goes in the
+  list too. Prefer this to wrapping whole files in `#if !os(WASI)`, which leaves empty test runners
+  reporting no tests.

@@ -1176,6 +1176,70 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn(".github/workflows/Windows.yml", actual)
         self.assertTrue(json.loads((project / ".template.json").read_text())["windows"])
 
+    def test_non_wasi_targets_leave_targets_and_products_out_of_the_webassembly_run_alone(self):
+        directory = self.render(self.scratch / "non-wasi-targets", "--library", "--wasm", "--windows")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text()
+                           .replace("NON_WASI_TARGETS = []\n", 'NON_WASI_TARGETS = ["Greetings", "GreetingsTests"]\n')
+                           .replace("NON_WINDOWS_TARGETS = []\n", 'NON_WINDOWS_TARGETS = ["Greetings", "GreetingsTests"]\n')
+                           .replace("PERFORMANCE_TESTS = [\n", 'PERFORMANCE_TESTS = [\n    "GreetingsTests",\n', 1))
+        (directory / "Tests" / "GreetingsTests" / "Performance").mkdir(exist_ok=True)
+        (directory / "Tests" / "GreetingsTests" / "Performance" / "Speed.swift").write_text("import Testing\n")
+        script = ("import sys\nsys.path.insert(0, 'scripts')\nimport wasi_test\n"
+                  "print(','.join(wasi_test.all_targets()))\n"
+                  "sys.argv = ['wasi_test.py', '--targets', 'GreetingsTests']\nsys.exit(wasi_test.main())\n")
+
+        generated = run(sys.executable, "scripts/modules.py", cwd=directory)
+        targets = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True)
+
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        manifest = (directory / "Package.swift").read_text()
+        umbrella = (directory / "Sources" / NAME / f"{NAME}.swift").read_text()
+        self.assertIn('let nonWASITargets: Set<String> = wasiTests == nil ? [] : '
+                      '["Greetings", "GreetingsTests", "GreetingsPerformanceTests"]\n', manifest)
+        self.assertIn("    products: products.filter { !nonWASITargets.contains($0.name) && "
+                      "!nonWindowsTargets.contains($0.name) },\n", manifest)
+        self.assertIn("    targets: targets.filter { ($0.type != .test || wasiTests?.contains($0.name) ?? true) && "
+                      "(!nonWASITargets.contains($0.name)) && (!nonWindowsTargets.contains($0.name)) }\n", manifest)
+        self.assertIn(f'    .target(name: "{NAME}", dependencies: ["Greetings"].filter {{ !nonWASITargets.contains($0) && '
+                      "!nonWindowsTargets.contains($0) }.map { Target.Dependency.target(name: $0) }, exclude: bazelFiles),\n",
+                      manifest)
+        self.assertIn("#if !os(WASI) && !os(Windows)\n@_exported import Greetings\n#endif\n", umbrella)
+        self.assertEqual(targets.stdout.splitlines()[0], f"{NAME}Tests")
+        self.assertEqual(targets.returncode, 2)
+        self.assertIn("NON_WASI_TARGETS in scripts/modules.py leaves out GreetingsTests", targets.stdout)
+
+    def test_non_wasi_targets_refuses_unknown_names_a_dependent_left_in_and_an_executable_wasi_runs(self):
+        cases = [
+            ('NON_WASI_TARGETS = ["Nope"]\n', "NON_WASI_TARGETS names Nope, which is no module"),
+            ('NON_WASI_TARGETS = ["Greetings"]\n', "depends on Greetings, which NON_WASI_TARGETS leaves out of WASI: list"),
+            ('NON_WASI_TARGETS = ["Greeter"]\n', "WASI_EXECUTABLES runs Greeter, which NON_WASI_TARGETS leaves out of WASI"),
+        ]
+        directory = self.render(self.scratch / "wasi-refusals", "--library", "--wasm")
+        modules = directory / "scripts" / "modules.py"
+        original = (modules.read_text().replace("EXECUTABLES = [\n", 'EXECUTABLES = [\n    ("Greeter", "Greets.", ["Greetings"]),\n', 1)
+                    .replace("WASI_EXECUTABLES = {}\n", 'WASI_EXECUTABLES = {"Greeter": ("Hi\\n", 0)}\n', 1))
+        (directory / "Sources" / "Greeter").mkdir()
+        (directory / "Sources" / "Greeter" / "main.swift").write_text("import Greetings\n")
+        found = {}
+
+        for row, _ in cases:
+            modules.write_text(original.replace("NON_WASI_TARGETS = []\n", row))
+            found[row] = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        for row, message in cases:
+            self.assertNotEqual(found[row].returncode, 0, row)
+            self.assertIn(message, found[row].stderr, row)
+
+    def test_a_library_without_wasm_carries_no_non_wasi_targets(self):
+        directory = self.render(self.scratch / "no-wasm-targets", "--library", "--windows")
+
+        text = (directory / "scripts" / "modules.py").read_text()
+
+        self.assertNotIn("NON_WASI_TARGETS", text)
+        self.assertNotIn("nonWASITargets", text)
+        self.assertNotIn("nonWASITargets", (directory / "Package.swift").read_text())
+
     def test_the_windows_tables_leave_targets_and_products_out_of_the_manifest_on_windows_alone(self):
         directory = self.render(self.scratch / "windows-tables", "--library", "--windows")
         modules = directory / "scripts" / "modules.py"
