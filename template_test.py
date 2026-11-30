@@ -1946,7 +1946,7 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, table)
             self.assertIn(expected_message, result.stderr)
 
-    def test_mutate_builds_a_bundles_executables_and_links_them_with_the_profile_runtime_for_coverage(self):
+    def test_mutate_counts_a_bundles_executables_among_the_performance_runs_sources(self):
         directory = self.render(self.scratch / "mutate-test-executables", "--library", "--mutation")
         modules = directory / "scripts" / "modules.py"
         modules.write_text(modules.read_text()
@@ -1965,21 +1965,108 @@ class TemplateCommandTests(unittest.TestCase):
             "mutate = runpy.run_path('scripts/mutate.py', run_name='mutate')\n"
             "print(mutate['source_dirs'](['GreetingsTests']))\n"
             "mutate['sync_workspace'](['Greetings'], ['GreetingsTests'])\n"
-            "mutate['sync_coverage_workspace']('Greetings', ['GreetingsTests'])\n"
-            "print(mutate['COVERAGE_WORK'])\n"
+            "print(mutate['WORK'])\n"
         )
 
         result = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True,
                                 env={**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work)})
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        dirs, coverage = result.stdout.splitlines()
+        dirs, workspace = result.stdout.splitlines()
         self.assertIn("'Sources/Greeter'", dirs)
         self.assertNotIn("'Sources/Unused'", dirs)
-        manifest = (pathlib.Path(coverage) / "Package.swift").read_text()
-        greeter = [line for line in manifest.splitlines() if '.executableTarget(name: "Greeter"' in line][0]
-        self.assertIn('linkerSettings: [.unsafeFlags(["-profile-generate"])]', greeter)
+        manifest = (pathlib.Path(workspace) / "Package.swift").read_text()
+        self.assertIn('.executableTarget(name: "Greeter"', manifest)
         self.assertNotIn('.executableTarget(name: "Unused"', manifest)
+
+    def test_a_mutant_test_runs_its_pinned_tests_then_every_test_and_passes_only_when_a_bundle_fails(self):
+        directory = self.render(self.scratch / "mutant-test", "--library", "--mutation")
+        rule = (directory / "tools" / "mutant_test.bzl").read_text()
+        script = re.search(r'_SCRIPT = """(.*?)"""', rule, re.S).group(1)
+        calls = directory / "calls"
+        pinned = r"^(Suite/t\(\))(/|$)"
+        # Stands in for a test bundle: records the mutant and the filter it ran with, then writes a
+        # JUnit report and fails when its filter is FAIL_WHEN ("all" for an unfiltered run). It hangs
+        # first when HANG is set, and with STALE fails a filtered run without a report, as a runner
+        # does when the filter matches no test.
+        bundle = directory / "bundle"
+        bundle.write_text(
+            "#!/bin/bash\n"
+            f'echo "$DEMO_MUTANT $FROM_BUNDLE ${{TESTBRIDGE_TEST_ONLY:-all}}" >> "{calls}"\n'
+            '[ -z "${HANG:-}" ] || sleep 30\n'
+            '[ -z "${STALE:-}" ] || [ -z "${TESTBRIDGE_TEST_ONLY:-}" ] || exit 1\n'
+            'if [ "${TESTBRIDGE_TEST_ONLY:-all}" = "$FAIL_WHEN" ]; then\n'
+            "  echo '<testsuites><testsuite name=\"DemoTests.Suite\"><testcase name=\"t()\"><failure message=\"x\"/>"
+            "</testcase></testsuite></testsuites>' > \"$XML_OUTPUT_FILE\"\n"
+            "  exit 1\nfi\nexit 0\n")
+        bundle.chmod(0o755)
+        text = script.format(variable="DEMO_MUTANT", mutant=3, environment="export FROM_BUNDLE=env", limit=2,
+                             bundles=f"//Tests/DemoTests:DemoTests\t./bundle\t{pinned}")
+        cases = {"the pinned tests fail": {"FAIL_WHEN": pinned}, "only every test fails": {"FAIL_WHEN": "all"},
+                 "every test passes": {"FAIL_WHEN": "none"}, "a bundle hangs": {"FAIL_WHEN": "none", "HANG": "1"},
+                 "a stale pin matches no test": {"FAIL_WHEN": "none", "STALE": "1"}}
+        expected = {"the pinned tests fail": (0, [f"3 env {pinned}"], True),
+                    "only every test fails": (0, [f"3 env {pinned}", "3 env all"], True),
+                    "every test passes": (1, [f"3 env {pinned}", "3 env all"], False),
+                    "a bundle hangs": (0, [f"3 env {pinned}"], False),
+                    "a stale pin matches no test": (1, [f"3 env {pinned}", "3 env all"], False)}
+        actual = {}
+
+        for name, variables in cases.items():
+            calls.unlink(missing_ok=True)
+            result = subprocess.run(["bash", "-c", text], cwd=directory, capture_output=True, text=True,
+                                    env={**os.environ, "TEST_TMPDIR": str(directory), **variables})
+            reported = "mutant_test: xml //Tests/DemoTests:DemoTests\n<testsuites>" in result.stdout
+            actual[name] = (result.returncode, calls.read_text().splitlines(), reported)
+
+        self.assertEqual(actual, expected)
+
+    def test_mutate_pins_the_failing_tests_of_a_junit_report_and_writes_them_into_each_mutants_target(self):
+        directory = self.render(self.scratch / "mutate-pins", "--library", "--mutation", "--simulator")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text().replace("SIMULATOR_TESTS = []", 'SIMULATOR_TESTS = ["GreetingsTests"]', 1))
+        work = self.scratch / "mutate-pins-work"
+        log = work / "modules" / "Greetings" / "bazel" / "bazel-testlogs" / "mutants" / "Greetings" / "nocomma" / "test.log"
+        log.parent.mkdir(parents=True)
+        log.write_text(
+            "mutant_test: caught by //Tests/GreetingsTests:GreetingsTests (exit 1)\n"
+            "mutant_test: xml //Tests/GreetingsTests:GreetingsTests\n"
+            '<testsuites><testsuite name="GreetingsTests.GreetingTests">'
+            '<testcase name="defaults()"><failure message="a"/></testcase><testcase name="passes()"></testcase>'
+            '<testsuite name="Nested"><testcase name="deep()"><error message="b"/></testcase></testsuite>'
+            "</testsuite></testsuites>\n"
+            "mutant_test: end\n")
+        script = (
+            "import json, runpy, sys\n"
+            "sys.argv = ['scripts/mutate.py', 'Greetings']\n"
+            "mutate = runpy.run_path('scripts/mutate.py', run_name='mutate')\n"
+            "found = mutate['catchers']('Greetings', 'nocomma')\n"
+            "mutants = mutate['load_spec']('Greetings')[0]\n"
+            "mutate['save_pins']('Greetings', mutants, {'nocomma': found, 'gone': {'x': ['y']}})\n"
+            "pins = mutate['load_pins']('Greetings')\n"
+            "print(json.dumps(pins))\n"
+            "pins['nocomma']['//Tests/GreetingsTests:GreetingsTestsSimulator'] = ['GreetingTests/defaults()']\n"
+            "labels = mutate['bundle_labels'](['GreetingsTests'])\n"
+            "mutate['write_targets']('Greetings', mutants, labels, pins, 120, ['GreetingsTests'])\n"
+        )
+        expected = {"nocomma": {"//Tests/GreetingsTests:GreetingsTests": ["GreetingTests/Nested/deep()",
+                                                                          "GreetingTests/defaults()"]}}
+
+        result = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True,
+                                env={**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work)})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), expected)
+        targets = (work / "modules" / "Greetings" / "bazel" / "mutants" / "Greetings" / "BUILD.bazel").read_text()
+        self.assertIn('load("//tools:mutant_test.bzl", "mutant_test")', targets)
+        self.assertIn('    name = "nocomma",\n', targets)
+        self.assertIn('    pins = {"//Tests/GreetingsTests:GreetingsTests": ["GreetingTests/Nested/deep()", '
+                      '"GreetingTests/defaults()"]},\n', targets)
+        self.assertIn("    pins = {},\n", targets)
+        self.assertIn('    tests = ["//Tests/GreetingsTests", "//Tests/GreetingsTests:GreetingsTestsSimulator"],\n', targets)
+        self.assertNotIn('GreetingsTestsSimulator": [', targets)
+        self.assertIn('    tags = ["manual", "resources:simulator:1"],\n', targets)
+        self.assertIn(f'    variable = "{NAME.upper()}_MUTANT",\n', targets)
 
     def test_check_refuses_a_simulator_only_test_target_in_performance_tests(self):
         directory = self.render(self.scratch / "simulator-only-performance", "--library", "--ios")

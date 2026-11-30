@@ -130,7 +130,7 @@ Every shell command gets a timeout. macOS has no `timeout`; use
 | `just build` / `just test` | Build / test everything (debug) |
 | `bazel test //Tests/XTests` | One test target (`just test-one //Tests/XTests`) |
 | `just filter <pattern>` | Tests whose name matches |
-| `just mutate <Module> [--all]` | Mutation testing: every planted bug in `scripts/mutants/<Module>.py` must be caught <!-- mutation:line --> |
+| `just mutate <Module> [--all]` | Mutation testing through Bazel: every planted bug in `scripts/mutants/<Module>.py` must be caught; caught ones stay cached, pinned to their tests in `<Module>.pins.json` <!-- mutation:line --> |
 | `just fuzz [Fuzz<Module>] [-t secs]` | libFuzzer, time-boxed (60 s per target); `just fuzz-regress` replays the seeds and corpus, `just fuzz-repro <target> <file>` a crash <!-- fuzz:line --> |
 | `just diff [--module X] [--cases N] [--seed S]` | Differential tests against pinned reference implementations (through `uv`) <!-- differential:line --> |
 | `just wasi-test [-c release] [--targets X,Y \| --executables [A,B]]` | SwiftPM tests on wasm32-wasi under wasmtime: a 32-bit `Int`; `--executables` runs `WASI_EXECUTABLES` alone <!-- wasm:line --> |
@@ -472,9 +472,11 @@ have.
 <!-- mutation:begin -->
    - planted bugs in `scripts/mutants/<Module>.py` for the new code, then `just mutate <Module>`:
      every mutant caught, or a note in the spec on why a survivor is equivalent. A new module
-     gets a spec of its own, copied from `Greetings.py`. A simulator test target in the spec's
-     `TESTS` runs through Bazel, in a copy of the workspace, for the mutants the Mac tests let
-     through, so a mutant in code under `#if canImport(UIKit)` is caught there.
+     gets a spec of its own, copied from `Greetings.py`. Each mutant is a Bazel test that runs
+     the spec's `TESTS`, simulator targets included, so a mutant in code under
+     `#if canImport(UIKit)` is caught there. Commit `scripts/mutants/<Module>.pins.json`, the
+     tests that caught each mutant: a later run reruns a mutant only when what its tests are
+     built from changed, and then only those tests.
 <!-- mutation:end -->
 <!-- fuzz:begin -->
    - a fuzz target in `Fuzz/Sources/Fuzz<Module>` checking the new code against a model after

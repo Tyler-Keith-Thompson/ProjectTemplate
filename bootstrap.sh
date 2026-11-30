@@ -530,7 +530,7 @@ remove_unless() {  # remove_unless <enabled> <path>...
 }
 remove_unless "$LIBRARY" Tests/ProjectNameTests
 remove_unless "$BENCHMARKS" tools/benchmarks.bzl scripts/bench_simulated.py docs/agents/benchmarks.md
-remove_unless "$MUTATION" scripts/mutate.py scripts/mutants
+remove_unless "$MUTATION" scripts/mutate.py scripts/mutants tools/mutant_test.bzl
 remove_unless "$FUZZ" Fuzz scripts/fuzz.py
 remove_unless "$WASM" scripts/wasi_test.py docs/agents/wasm.md .github/workflows/WASI.yml
 remove_unless "$EXPLORE" Explore

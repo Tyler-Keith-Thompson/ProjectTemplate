@@ -6,6 +6,10 @@
 # equivalent to the original.
 #
 # Known equivalent mutants (they survive by design): none.
+#
+# Greetings.pins.json beside this file names the tests that caught each mutant; `just mutate` writes
+# it, and it is committed. LIMIT, when set, is how many seconds a bundle may run under a mutant
+# before it counts as caught (120 by default).
 
 TESTS = ["GreetingsTests"]
 

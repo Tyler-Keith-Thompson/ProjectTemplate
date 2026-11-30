@@ -26,7 +26,7 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   `--simulator` and `--ios` options ship (`just modules` refuses the table without them). <!-- !simulator:line -->
   From the project template's checkout, `./template.py add <project> --simulator` brings them <!-- !simulator:line --><!-- !embedded:line --><!-- !mcp:line -->
   without an app. <!-- !simulator:line --><!-- !embedded:line --><!-- !mcp:line -->
-  `just mutate` runs a spec's simulator targets through Bazel (`scripts/mutate.py`). <!-- mutation:line -->
+  `just mutate` runs a spec's simulator targets too (`scripts/mutate.py`). <!-- mutation:line -->
 <!-- library:begin -->
 - Run a test target in the watchOS, tvOS or visionOS simulator as well (the tests of a module that
   holds code under `#if os(watchOS)`, `os(tvOS)` or `os(visionOS)`): its name in
@@ -59,7 +59,7 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
 - Each table needs `tools/<platform>` and `tools/apple_simulator`, which `--watchos`, `--tvos` and
   `--visionos` ship (`just modules` refuses a table without them): from the project template's
   checkout, `./template.py add <project> --tvos`, say.
-  `just mutate` runs a spec's watchOS, tvOS and visionOS simulator targets through Bazel too. <!-- mutation:line -->
+  `just mutate` runs a spec's watchOS, tvOS and visionOS simulator targets too. <!-- mutation:line -->
 <!-- library:end -->
 - Add an iOS module (a screen of the iOS app): a row in `MODULES` and its name in `IOS_MODULES`, <!-- ios:line -->
   then `just modules`. Bazel builds it for the simulator alone; Package.swift, the umbrella and the <!-- ios:line -->
@@ -100,8 +100,9 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   output): the test target's name and the executables in `TEST_EXECUTABLES`
   (`{"<Target>Tests": ["<Executable>"]}`), then `just modules`. Bazel puts each in the target's
   swift_test runfiles (`data`) and sets a variable named after it to its path there (`env`);
-  SwiftPM and `just mutate` build it beside the test bundle, where a test that finds no variable
-  looks. The child inherits the mutant's switch, so `just mutate` reaches the code it runs.
+  SwiftPM builds it beside the test bundle, where a test that finds no variable looks. A mutant's
+  target passes the variable on, and the child inherits the mutant's switch, so `just mutate`
+  reaches the code it runs.
   `check()` refuses a name that isn't a test target or an executable, and a simulator-only target.
   On Windows the child is `<Name>.exe`, and Foundation's `Process` can't give it a console group <!-- windows:line -->
   of its own: `docs/agents/windows.md` (Child processes) says how a test finds and signals it. <!-- windows:line -->
