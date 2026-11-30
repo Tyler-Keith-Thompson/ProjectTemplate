@@ -2937,31 +2937,107 @@ class TemplateCommandTests(unittest.TestCase):
 
 
 class BuildingBlocksTests(unittest.TestCase):
-    # The owner's specialist guides live on the owner's machines alone, so CI and other contributors
-    # skip this; it catches a new library whose guide exists before its row does.
-    SPECIALISTS = pathlib.Path.home() / ".claude" / "specialists"
-    OWNER = "github.com/Tyler-Keith-Thompson/"
-    NOT_LIBRARIES = {"ProjectTemplate"}
+    """scripts/building_blocks.py against a stand-in gh that answers its GraphQL query in two pages."""
 
-    def test_every_library_with_an_owner_specialist_guide_has_a_building_blocks_row(self):
-        if not self.SPECIALISTS.is_dir():
-            self.skipTest(f"{self.SPECIALISTS} is absent")
-        table = (TEMPLATE / "docs" / "agents" / "building-blocks.md").read_text()
-        rows = set(re.findall(r"^\| \[?([^|\]]+?)\]?(?:\([^)]*\))? \|", table, re.M))
-        expected = set()
-        for guide in sorted(self.SPECIALISTS.glob("*.md")):
-            frontmatter = guide.read_text().split("---", 2)[1] if guide.read_text().startswith("---") else ""
-            library = re.search(r"^library: *(.+)$", frontmatter, re.M)
-            remotes = re.search(r"^remotes: *(\[.*\])$", frontmatter, re.M)
-            if library is None or library.group(1).strip() in self.NOT_LIBRARIES:
-                continue
-            urls = json.loads(remotes.group(1)) if remotes else []
-            if all(url.startswith(self.OWNER) for url in urls):
-                expected.add(library.group(1).strip())
+    LIBRARY_README = ("# Lib\n\n[![CI](https://example.com/badge.svg)](https://example.com)\n\n"
+                      "Lib is a library for **testing** discovery, with [a link](https://example.com) in it. "
+                      "It has a second sentence. And a third.\n\n## Installation\n")
+    SECRET_README = ("> [!warning]\n> Secret is a work in progress. Don't depend on it yet.\n\n"
+                     "Documentation:\n- One\n- Two\n\n"
+                     "Secret keeps a | in its prose, which a table cell must escape for its row.\n")
 
-        actual = expected - rows
+    @staticmethod
+    def node(name, *, stamp=None, readme=None, manifest=None, tag=None, visibility="PUBLIC", archived=False,
+             description=None):
+        blob = lambda content: None if content is None else {"text": content}  # noqa: E731
+        return {"name": name, "url": f"https://github.com/Tyler-Keith-Thompson/{name}", "description": description,
+                "visibility": visibility, "isArchived": archived,
+                "stamp": blob(None if stamp is None else json.dumps({"type": stamp})), "readme": blob(readme),
+                "manifest": blob(manifest), "refs": {"nodes": [{"name": tag}] if tag else []}}
 
-        self.assertEqual(actual, set(), "add a row to docs/agents/building-blocks.md for each")
+    def run_script(self, directory, *arguments, gh=True, gh_fails=False):
+        """The template's scripts/building_blocks.py copied into `directory` beside a snapshot, run with a
+        stand-in gh (or none) first on the PATH."""
+        (directory / "scripts").mkdir(parents=True)
+        (directory / "docs" / "agents").mkdir(parents=True)
+        shutil.copy2(TEMPLATE / "scripts" / "building_blocks.py", directory / "scripts")
+        (directory / "docs" / "agents" / "building-blocks.md").write_text(
+            "# Building blocks\n\nIntro.\n\n## The libraries\n\n| stale |\n")
+        first = [
+            self.node("Lib", stamp="library", readme=self.LIBRARY_README, tag="1.2.0",
+                      manifest='.library(name: "LibCore", targets: ["LibCore"]),\n.library(name: "Lib", targets: ["Lib"]),'),
+            self.node("ZedApp", stamp="app", readme="An app that nothing depends on, so it is never listed here."),
+            self.node("GuardiansCrusade", stamp="library", readme="A game stamped as a library, listed in EXCLUDED."),
+            self.node("Old", stamp="library", archived=True, readme="An archived library that is never listed."),
+            self.node("DependencyInjection", description="Dependency injection for Swift."),
+        ]
+        second = [self.node("Secret", stamp="library", readme=self.SECRET_README, tag="v0.3.1", visibility="PRIVATE",
+                            manifest="".join(f'.library(name: "S{n}", targets: []),' for n in range(7)))]
+        pages = directory / "pages"
+        pages.mkdir()
+        for name, nodes, more in (("first", first, True), ("second", second, False)):
+            info = {"hasNextPage": more, "endCursor": "CURSOR" if more else None}
+            (pages / f"{name}.json").write_text(json.dumps(
+                {"data": {"repositoryOwner": {"repositories": {"pageInfo": info, "nodes": nodes}}}}))
+        bin_directory = directory / "bin"
+        bin_directory.mkdir()
+        if gh:
+            body = ("echo 'HTTP 401: Bad credentials' >&2; exit 1\n" if gh_fails else
+                    f"case \"$*\" in *after=CURSOR*) cat '{pages}/second.json' ;; *) cat '{pages}/first.json' ;; esac\n")
+            (bin_directory / "gh").write_text("#!/bin/bash\n" + body)
+            (bin_directory / "gh").chmod(0o755)
+        result = subprocess.run([sys.executable, str(directory / "scripts" / "building_blocks.py"), *arguments],
+                                capture_output=True, text=True, env={**os.environ, "PATH": f"{bin_directory}:/usr/bin:/bin"})
+        return result, (directory / "docs" / "agents" / "building-blocks.md").read_text()
+
+    def test_the_table_lists_stamped_libraries_and_included_ones_across_pages_and_nothing_else(self):
+        directory = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        expected = (
+            "| Library | What it is | Products | Status |\n|---|---|---|---|\n"
+            "| [DependencyInjection](https://github.com/Tyler-Keith-Thompson/DependencyInjection) | "
+            "Dependency injection for Swift. | none | no release yet |\n"
+            "| [Lib](https://github.com/Tyler-Keith-Thompson/Lib) | Lib is a library for testing discovery, with a link in it. "
+            "It has a second sentence. | `lib/Lib`, `lib/LibCore` | 1.x |\n"
+            "| [Secret](https://github.com/Tyler-Keith-Thompson/Secret) | Secret keeps a \\| in its prose, which a table cell "
+            "must escape for its row. | `secret/S0`, `secret/S1`, `secret/S2`, `secret/S3`, `secret/S4` and 2 more | "
+            "0.x, private, work in progress |\n")
+
+        result, _ = self.run_script(directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, expected)
+
+    def test_write_replaces_only_the_snapshot_after_its_heading(self):
+        directory = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
+        expected_start = "# Building blocks\n\nIntro.\n\n## The libraries\n\n| Library | What it is | Products | Status |\n"
+        expected_end = "| 0.x, private, work in progress |\n"
+
+        result, actual = self.run_script(directory, "--write")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertTrue(actual.startswith(expected_start), actual)
+        self.assertTrue(actual.endswith(expected_end), actual)
+        self.assertNotIn("| stale |", actual)
+
+    def test_without_gh_or_with_gh_failing_it_exits_1_and_points_at_the_snapshot(self):
+        expected = "docs/agents/building-blocks.md has the last snapshot."
+        actual = {}
+
+        for label, kwargs in (("no gh", {"gh": False}), ("gh fails", {"gh_fails": True})):
+            directory = pathlib.Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, directory)
+            result, snapshot = self.run_script(directory, "--write", **kwargs)
+            actual[label] = (result.returncode, result.stderr, "| stale |" in snapshot)
+
+        self.assertEqual(actual["no gh"][0], 1)
+        self.assertIn("needs gh", actual["no gh"][1])
+        self.assertIn(expected, actual["no gh"][1])
+        self.assertEqual(actual["gh fails"][0], 1)
+        self.assertIn("HTTP 401: Bad credentials", actual["gh fails"][1])
+        self.assertTrue(actual["no gh"][2] and actual["gh fails"][2], "the snapshot is left alone")
 
 
 if __name__ == "__main__":

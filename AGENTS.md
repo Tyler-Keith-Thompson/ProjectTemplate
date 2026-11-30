@@ -142,6 +142,7 @@ Every shell command gets a timeout. macOS has no `timeout`; use
 | `just test-release` | `--config=release`: builds and runs only the `XPerformanceTests` targets |
 | `just spm-test`, `just verify` | SwiftPM tests; both build systems |
 | `just modules` | Regenerate build files from `scripts/modules.py` |
+| `just building-blocks` | The owner's libraries, found on GitHub (needs `gh`); `--write` refreshes the snapshot in `docs/agents/building-blocks.md` |
 | `just sources` | Rewrite the checked-in copies of generated sources (`GENERATED_SOURCES`) that SwiftPM compiles |
 | `just resolve` | Re-resolve Bazel's SwiftPM dependencies after editing `PACKAGES` |
 | `just bench [--target X]` | Benchmarks; `just bench-compare` against the `main` baseline <!-- benchmarks:line --> |
@@ -439,17 +440,14 @@ one, built for macOS by Bazel and for every platform by SwiftPM.
 ## Building blocks
 
 The owner's own libraries come first under "Don't reinvent the wheel" (House rules), before
-hand-written code or a third-party package for the same job: Grafluent (graphs and their
-algorithms), GrafluentCollections (sorted, prefix, spatial and cache collections), SwiftPRNG
-(seeded randomness), DependencyInjection, Afluent (async pipelines), ECS (entity component
-systems), EventSimulation (discrete-event simulation), LinkerSets (discovery across modules),
-DistributedAppLifecycle (lifecycle events for every module), Either, GlobalStateManagement,
-RESTService and SSEService (HTTP and server-sent events), GraphQLService, ExperimentationService
-(feature flags and experiments), Traffluent (typed analytics) and BenchmarkHarness (stable
-benchmark counts).
-DebugDrawer holds an app's debug-only tools, as plugins, and Laminar its multi-step flows. <!-- swiftui:line -->
-`docs/agents/building-blocks.md` says what each holds, its products, which are private or not yet
-published, and how to add a new one.
+hand-written code or a third-party package for the same job. `just building-blocks` lists them
+from GitHub as they are now: every repository of the owner's that the template made as a library,
+with its products and status. Run it before writing anything general (a data structure, a client,
+a state store, an analytics or flag layer). `docs/agents/building-blocks.md` holds the last
+snapshot and says how a library is found.
+Every project leans on DependencyInjection and Afluent (Seams and composition) and SwiftPRNG (seeded
+tests).
+DebugDrawer holds an app's debug-only tools, as plugins. <!-- swiftui:line -->
 
 Their conventions carry over: value types, typed errors, `checked:` spellings that throw where <!-- performance:line -->
 the plain spelling traps, tests with Swift Testing. <!-- performance:line -->
