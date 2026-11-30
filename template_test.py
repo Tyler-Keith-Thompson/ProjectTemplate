@@ -3025,6 +3025,55 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("the plugin OtherMacros depends on the example module Support, so it must be in EXAMPLE_MODULES", actual["example"])
         self.assertEqual(listed.returncode, 0, listed.stderr)
 
+    def test_update_reports_no_duplicate_for_a_statement_the_files_already_repeat(self):
+        # The project adds a check of its own, and the template another elsewhere, each with an
+        # `if "/" in d:` that scripts/modules.py's checks already hold several of.
+        project = self.project("repeated-statement", {}, "--library")
+        modules = project / "scripts" / "modules.py"
+        project_check = 'def check_project_names(deps):\n    for d in deps:\n        if "/" in d:\n            continue\n\n\n'
+        modules.write_text(modules.read_text().replace("def check():\n", project_check + "def check():\n", 1))
+        git("commit", "-q", "-am", "a check of the project's own", cwd=project)
+        git("checkout", "-q", "-b", "adds-a-check", cwd=self.template)
+        template_modules = self.template / "scripts" / "modules.py"
+        template_check = 'def check_template_names(deps):\n    for d in deps:\n        if "/" in d:\n            break\n\n\n'
+        template_modules.write_text(template_modules.read_text().replace(
+            "def check_resources(names):\n", template_check + "def check_resources(names):\n", 1))
+        git("commit", "-q", "-am", "a check of the template's", cwd=self.template)
+        after = git("rev-parse", "HEAD", cwd=self.template)
+        git("checkout", "-q", "main", cwd=self.template)
+
+        result = self.template_py("update", str(project), "--to", after)
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("DUPLICATES", result.stdout)
+        text = modules.read_text()
+        self.assertIn("def check_project_names(deps):", text)
+        self.assertIn("def check_template_names(deps):", text)
+
+    def test_update_reports_a_function_the_project_had_already_copied_in_by_hand(self):
+        # The project copied the template's coming helper in near the top; the template adds it lower
+        # down, so git merge-file keeps both copies without a marker.
+        project = self.project("function-twice", {}, "--library")
+        modules = project / "scripts" / "modules.py"
+        helper = 'def module_label(name):\n    return f"//Sources/{name}"\n\n\n'
+        modules.write_text(modules.read_text().replace("def check():\n", helper + "def check():\n", 1))
+        git("commit", "-q", "-am", "the helper by hand", cwd=project)
+        git("checkout", "-q", "-b", "adds-the-helper", cwd=self.template)
+        template_modules = self.template / "scripts" / "modules.py"
+        template_modules.write_text(template_modules.read_text().replace(
+            "def check_resources(names):\n", helper + "def check_resources(names):\n", 1))
+        git("commit", "-q", "-am", "the helper", cwd=self.template)
+        after = git("rev-parse", "HEAD", cwd=self.template)
+        git("checkout", "-q", "main", cwd=self.template)
+
+        result = self.template_py("update", str(project), "--to", after)
+
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        duplicates = result.stdout.split("DUPLICATES:", 1)[-1].split("\n\n", 1)[0]
+        self.assertIn("scripts/modules.py: def module_label(name):", duplicates)
+        self.assertIn('scripts/modules.py: return f"//Sources/{name}"', duplicates)
+        self.assertEqual(modules.read_text().count("def module_label(name):"), 2)
+
     def test_update_reports_an_added_swift_file_declaring_a_type_the_module_already_declares(self):
         # The project ported a type by hand to the bottom of a file; the template later moves that
         # type into a file of its own and changes the original file too.

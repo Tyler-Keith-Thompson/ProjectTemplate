@@ -34,8 +34,9 @@ name defined twice, so the report lists it among the conflicts: keep one definit
 project's rows, and delete the other.
 Any other file merges the same way when the project had copied a piece of the template by hand
 (a `load`, a recipe, a table row) somewhere the template doesn't put it: both copies land. The
-report lists every line the merge holds more often than both the project and the template did,
-under DUPLICATES, by file; keep one copy of each.
+report lists, under DUPLICATES and by file, each line that appears twice after the merge but was
+in neither the old template nor more than once on either side; keep one copy of each. Lines that
+already repeat, like `if "/" in d:` across the checks in `scripts/modules.py`, aren't listed.
 A project may have ported a type by hand into one of its own files before the template moved that
 type into a new file. The update then adds the new file under Added, with no conflict, and the
 module fails to build with an invalid redeclaration. For each Swift file the update adds, the report

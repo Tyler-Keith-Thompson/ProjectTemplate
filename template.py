@@ -412,8 +412,9 @@ def merge(project, base, new, base_label, new_label):
                 conflicts = len(re.findall(r"^<<<<<<< ", text, re.M))
         report["conflicted" if conflicts > 0 else "merged"].append(relative)
         if conflicts == 0:
-            report["duplicated"].extend(f"{relative}: {line.strip()}"
-                                        for line in duplicated_lines(before, theirs.read_text(), current.read_text()))
+            report["duplicated"].extend(f"{relative}: {line}"
+                                        for line in duplicated_lines(old.read_text() if old.is_file() else "", before,
+                                                                       theirs.read_text(), current.read_text()))
     report["duplicated"].extend(redeclared_types(project, [path for path in report["added"] if path.endswith(".swift")]))
     return report
 
@@ -457,18 +458,26 @@ def removed_directory(project, base_files, relative):
     return None
 
 
-def duplicated_lines(project, template, merged):
+def duplicated_lines(base, project, template, merged):
     """Lines the merge holds more often than both the project and the template did.
 
     git merge-file inserts what the template added beside what the project added by hand without a
-    conflict marker when the base has neither (a load, a recipe, a table row copied from another
-    render), so both copies land. Lines with no letter or digit (a brace, a blank) repeat by nature
-    and are left out."""
-    project_counts, template_counts = collections.Counter(project.splitlines()), collections.Counter(template.splitlines())
-    merged_counts = collections.Counter(merged.splitlines())
+    conflict marker when the base has neither (a load, a recipe, a table row, a function copied from
+    another render), so both copies land. So a line counts only when the base lacks it and neither
+    side holds it more than once: a statement that already repeats (`if "/" in d:` in several
+    checks) repeats by nature, and a merge that adds one more copy of it is no double insertion.
+    Lines with no letter or digit (a brace, a blank) are left out for the same reason. Lines are
+    compared stripped, and returned so."""
+    def counts(text):
+        # By the statement, whatever its indentation: the same check nested one level deeper repeats it.
+        return collections.Counter(line.strip() for line in text.splitlines())
+
+    base_counts, project_counts, template_counts, merged_counts = counts(base), counts(project), counts(template), counts(merged)
     return [line for line in merged_counts
             if re.search(r"[A-Za-z0-9]", line)
-            and merged_counts[line] > max(project_counts[line], template_counts[line])]
+            and base_counts[line] == 0
+            and max(project_counts[line], template_counts[line]) == 1
+            and merged_counts[line] > 1]
 
 
 # A type declared at file scope: unindented, after its attributes and modifiers. Extensions are left
