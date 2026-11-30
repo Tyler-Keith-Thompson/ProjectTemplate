@@ -158,10 +158,6 @@ verify: test spm-test
 modules:
     python3 {{PROJECT_ROOT}}/scripts/modules.py
 
-[doc("List the owner's libraries from GitHub (needs gh); --write refreshes docs/agents/building-blocks.md")]
-building-blocks *args:
-    python3 {{PROJECT_ROOT}}/scripts/building_blocks.py {{args}}
-
 [doc('Refresh the checked-in copies of generated sources (GENERATED_SOURCES in scripts/modules.py) that SwiftPM compiles')]
 sources:
     #!/usr/bin/env bash

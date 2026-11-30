@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 TEMPLATE = pathlib.Path(__file__).resolve().parent
@@ -2941,103 +2942,133 @@ class BuildingBlocksTests(unittest.TestCase):
 
     LIBRARY_README = ("# Lib\n\n[![CI](https://example.com/badge.svg)](https://example.com)\n\n"
                       "Lib is a library for **testing** discovery, with [a link](https://example.com) in it. "
-                      "It has a second sentence. And a third.\n\n## Installation\n")
+                      "It has a second sentence.\n\n## Installation\n")
     SECRET_README = ("> [!warning]\n> Secret is a work in progress. Don't depend on it yet.\n\n"
-                     "Documentation:\n- One\n- Two\n\n"
-                     "Secret keeps a | in its prose, which a table cell must escape for its row.\n")
+                     "Documentation:\n- One\n- Two\n\nSecret keeps its secrets in a library of its own making.\n")
 
     @staticmethod
-    def node(name, *, stamp=None, readme=None, manifest=None, tag=None, visibility="PUBLIC", archived=False,
-             description=None):
+    def node(name, *, stamp=None, readme=None, products=(), package=None, tag="0.0.1", visibility="PUBLIC",
+             archived=False, description=None):
         blob = lambda content: None if content is None else {"text": content}  # noqa: E731
+        manifest = None if not products else (f'let package = Package(\n    name: "{package or name}",\n'
+                                               + "".join(f'    .library(name: "{p}", targets: []),\n' for p in products))
         return {"name": name, "url": f"https://github.com/Tyler-Keith-Thompson/{name}", "description": description,
                 "visibility": visibility, "isArchived": archived,
                 "stamp": blob(None if stamp is None else json.dumps({"type": stamp})), "readme": blob(readme),
                 "manifest": blob(manifest), "refs": {"nodes": [{"name": tag}] if tag else []}}
 
-    def run_script(self, directory, *arguments, gh=True, gh_fails=False):
-        """The template's scripts/building_blocks.py copied into `directory` beside a snapshot, run with a
-        stand-in gh (or none) first on the PATH."""
-        (directory / "scripts").mkdir(parents=True)
-        (directory / "docs" / "agents").mkdir(parents=True)
-        shutil.copy2(TEMPLATE / "scripts" / "building_blocks.py", directory / "scripts")
-        (directory / "docs" / "agents" / "building-blocks.md").write_text(
-            "# Building blocks\n\nIntro.\n\n## The libraries\n\n| stale |\n")
+    def run_script(self, *arguments, gh="pages", cache=None, cache_age_hours=0):
+        """The template's scripts/building_blocks.py run with a stand-in gh ("pages", "fails" or None)
+        first on the PATH and the cache in a directory of its own, holding `cache` when given. Returns the
+        result, the cache's text afterwards (None when absent) and the gh call log."""
+        directory = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, directory)
         first = [
-            self.node("Lib", stamp="library", readme=self.LIBRARY_README, tag="1.2.0",
-                      manifest='.library(name: "LibCore", targets: ["LibCore"]),\n.library(name: "Lib", targets: ["Lib"]),'),
-            self.node("ZedApp", stamp="app", readme="An app that nothing depends on, so it is never listed here."),
-            self.node("GuardiansCrusade", stamp="library", readme="A game stamped as a library, listed in EXCLUDED."),
-            self.node("Old", stamp="library", archived=True, readme="An archived library that is never listed."),
-            self.node("DependencyInjection", description="Dependency injection for Swift."),
+            self.node("Lib", stamp="library", readme=self.LIBRARY_README, tag="1.2.0", products=["LibCore", "Lib"]),
+            self.node("ZedApp", stamp="app", readme="An app with a package and a release, stamped as one.", products=["Zed"]),
+            self.node("Game", stamp="library", readme="A stamped library with no release tag at all.", products=["Game"], tag=None),
+            self.node("Template", readme="A package named after a placeholder, not the repository.",
+                      products=["Greetings"], package="ProjectName"),
+            self.node("Old", stamp="library", archived=True, readme="An archived library.", products=["Old"]),
+            self.node("Notes", readme="A repository with no Package.swift at all, though it has releases."),
+            self.node("Unstamped", description="A library made before the template stamped projects.",
+                      products=["Unstamped"], tag="v1.0.25"),
         ]
         second = [self.node("Secret", stamp="library", readme=self.SECRET_README, tag="v0.3.1", visibility="PRIVATE",
-                            manifest="".join(f'.library(name: "S{n}", targets: []),' for n in range(7)))]
+                            products=[f"S{n}" for n in range(6)], package="Secret")]
         pages = directory / "pages"
         pages.mkdir()
         for name, nodes, more in (("first", first, True), ("second", second, False)):
             info = {"hasNextPage": more, "endCursor": "CURSOR" if more else None}
             (pages / f"{name}.json").write_text(json.dumps(
                 {"data": {"repositoryOwner": {"repositories": {"pageInfo": info, "nodes": nodes}}}}))
-        bin_directory = directory / "bin"
+        bin_directory, log = directory / "bin", directory / "gh.log"
         bin_directory.mkdir()
         if gh:
-            body = ("echo 'HTTP 401: Bad credentials' >&2; exit 1\n" if gh_fails else
+            body = ("echo 'HTTP 401: Bad credentials' >&2; exit 1\n" if gh == "fails" else
                     f"case \"$*\" in *after=CURSOR*) cat '{pages}/second.json' ;; *) cat '{pages}/first.json' ;; esac\n")
-            (bin_directory / "gh").write_text("#!/bin/bash\n" + body)
+            (bin_directory / "gh").write_text(f"#!/bin/bash\necho called >> '{log}'\n" + body)
             (bin_directory / "gh").chmod(0o755)
-        result = subprocess.run([sys.executable, str(directory / "scripts" / "building_blocks.py"), *arguments],
-                                capture_output=True, text=True, env={**os.environ, "PATH": f"{bin_directory}:/usr/bin:/bin"})
-        return result, (directory / "docs" / "agents" / "building-blocks.md").read_text()
+        cached = directory / "cache" / "building-blocks" / "Tyler-Keith-Thompson.txt"
+        if cache is not None:
+            cached.parent.mkdir(parents=True)
+            cached.write_text(cache)
+            then = time.time() - cache_age_hours * 3600
+            os.utime(cached, (then, then))
+        result = subprocess.run([sys.executable, str(TEMPLATE / "scripts" / "building_blocks.py"), *arguments],
+                                capture_output=True, text=True,
+                                env={**os.environ, "PATH": f"{bin_directory}:/usr/bin:/bin",
+                                     "XDG_CACHE_HOME": str(directory / "cache")})
+        return result, cached.read_text() if cached.is_file() else None, log.read_text() if log.is_file() else ""
 
-    def test_the_table_lists_stamped_libraries_and_included_ones_across_pages_and_nothing_else(self):
-        directory = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, directory)
+    def test_the_list_holds_released_stamped_or_unstamped_libraries_named_after_their_repository(self):
         expected = (
-            "| Library | What it is | Products | Status |\n|---|---|---|---|\n"
-            "| [DependencyInjection](https://github.com/Tyler-Keith-Thompson/DependencyInjection) | "
-            "Dependency injection for Swift. | none | no release yet |\n"
-            "| [Lib](https://github.com/Tyler-Keith-Thompson/Lib) | Lib is a library for testing discovery, with a link in it. "
-            "It has a second sentence. | `lib/Lib`, `lib/LibCore` | 1.x |\n"
-            "| [Secret](https://github.com/Tyler-Keith-Thompson/Secret) | Secret keeps a \\| in its prose, which a table cell "
-            "must escape for its row. | `secret/S0`, `secret/S1`, `secret/S2`, `secret/S3`, `secret/S4` and 2 more | "
-            "0.x, private, work in progress |\n")
+            "- Lib (https://github.com/Tyler-Keith-Thompson/Lib; 1.x): Lib is a library for testing discovery, "
+            "with a link in it. Products: lib/Lib, lib/LibCore.\n"
+            "- Secret (https://github.com/Tyler-Keith-Thompson/Secret; 0.x, private, work in progress): Secret keeps "
+            "its secrets in a library of its own making. Products: secret/S0, secret/S1, secret/S2, secret/S3 and 2 more.\n"
+            "- Unstamped (https://github.com/Tyler-Keith-Thompson/Unstamped; 1.x): A library made before the template "
+            "stamped projects. Products: unstamped/Unstamped.\n")
 
-        result, _ = self.run_script(directory)
+        result, cache, log = self.run_script()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("The owner's own libraries, found on GitHub"), result.stdout)
+        self.assertTrue(result.stdout.endswith(expected), result.stdout)
+        self.assertEqual(log, "called\ncalled\n")
+        self.assertIsNone(cache)
+
+    def test_the_hook_asks_github_and_caches_the_answer_when_there_is_no_cache(self):
+        result, cache, log = self.run_script("--hook")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("- Unstamped (", result.stdout)
+        self.assertEqual(cache, result.stdout)
+        self.assertEqual(log, "called\ncalled\n")
+
+    def test_the_hook_prints_a_fresh_cache_without_asking_github(self):
+        expected = "cached list\n"
+
+        result, cache, log = self.run_script("--hook", cache=expected, cache_age_hours=1)
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, expected)
+        self.assertEqual(log, "")
 
-    def test_write_replaces_only_the_snapshot_after_its_heading(self):
-        directory = pathlib.Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, directory)
-        expected_start = "# Building blocks\n\nIntro.\n\n## The libraries\n\n| Library | What it is | Products | Status |\n"
-        expected_end = "| 0.x, private, work in progress |\n"
-
-        result, actual = self.run_script(directory, "--write")
+    def test_the_hook_refreshes_a_stale_cache(self):
+        result, cache, log = self.run_script("--hook", cache="old list\n", cache_age_hours=7)
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(actual.startswith(expected_start), actual)
-        self.assertTrue(actual.endswith(expected_end), actual)
-        self.assertNotIn("| stale |", actual)
+        self.assertIn("- Lib (", result.stdout)
+        self.assertEqual(cache, result.stdout)
+        self.assertEqual(log, "called\ncalled\n")
 
-    def test_without_gh_or_with_gh_failing_it_exits_1_and_points_at_the_snapshot(self):
-        expected = "docs/agents/building-blocks.md has the last snapshot."
+    def test_the_hook_falls_back_to_a_stale_cache_or_nothing_and_never_fails_the_session(self):
+        cases = {"gh fails, stale cache": ("fails", "old list\n"), "no gh, stale cache": (None, "old list\n"),
+                 "gh fails, no cache": ("fails", None), "no gh, no cache": (None, None)}
+        expected = {"gh fails, stale cache": (0, "old list\n", ""), "no gh, stale cache": (0, "old list\n", ""),
+                    "gh fails, no cache": (0, "", ""), "no gh, no cache": (0, "", "")}
         actual = {}
 
-        for label, kwargs in (("no gh", {"gh": False}), ("gh fails", {"gh_fails": True})):
-            directory = pathlib.Path(tempfile.mkdtemp())
-            self.addCleanup(shutil.rmtree, directory)
-            result, snapshot = self.run_script(directory, "--write", **kwargs)
-            actual[label] = (result.returncode, result.stderr, "| stale |" in snapshot)
+        for label, (gh, cache) in cases.items():
+            result, _, _ = self.run_script("--hook", gh=gh, cache=cache, cache_age_hours=7)
+            actual[label] = (result.returncode, result.stdout, result.stderr)
 
-        self.assertEqual(actual["no gh"][0], 1)
-        self.assertIn("needs gh", actual["no gh"][1])
-        self.assertIn(expected, actual["no gh"][1])
-        self.assertEqual(actual["gh fails"][0], 1)
-        self.assertIn("HTTP 401: Bad credentials", actual["gh fails"][1])
-        self.assertTrue(actual["no gh"][2] and actual["gh fails"][2], "the snapshot is left alone")
+        self.assertEqual(actual, expected)
+
+    def test_without_the_hook_a_failing_gh_exits_1_and_says_why(self):
+        result, _, _ = self.run_script(gh="fails")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("HTTP 401: Bad credentials", result.stderr)
+
+    def test_settings_run_the_script_as_a_session_start_hook(self):
+        expected = 'python3 "$CLAUDE_PROJECT_DIR"/scripts/building_blocks.py --hook'
+
+        settings = json.loads((TEMPLATE / ".claude" / "settings.json").read_text())
+
+        actual = [hook["command"] for entry in settings["hooks"]["SessionStart"] for hook in entry["hooks"]]
+        self.assertEqual(actual, [expected])
 
 
 if __name__ == "__main__":
