@@ -45,6 +45,12 @@ lists under DUPLICATES every top-level `struct`, `class`, `enum`, `protocol`, `a
 path; keep one declaration. A module is `Sources/<Module>`, `Tests/<Target>` (whose `Performance`
 directory is a module of its own) or `Plugins/<Plugin>`, at the root or in a nested package such as
 `Fuzz/`. Elsewhere the file's own directory stands in for the module. Extensions don't count.
+A project adopted onto the template never had `.claude/settings.json`, and to `update` that looks
+the same as a project that deleted it, so the file stays skipped and no file is created. When the
+template's version holds a `hooks` key, the Skipped line says the hooks aren't installed, names
+their events (`SessionStart, PreToolUse`) and gives the `git -C <template> show <commit>:.claude/settings.json`
+command that prints the file to copy the `hooks` key from. Without hooks the line reads as for any
+other removed file.
 A stamp written before an option existed has that option off, so `update` renders without it and
 never reaches the option's files in a project that copied them in by hand. When the project holds
 a file only an off option renders (`Fuzz/` for `--fuzz`, `scripts/mutate.py` for `--mutation`,

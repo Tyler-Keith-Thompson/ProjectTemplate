@@ -347,8 +347,9 @@ def delete(project, path):
         folder = folder.parent
 
 
-def merge(project, base, new, base_label, new_label):
-    """Merges every file that changed from `base` to `new` into `project`; returns a report by outcome."""
+def merge(project, base, new, base_label, new_label, new_commit):
+    """Merges every file that changed from `base` to `new` (rendered at `new_commit`) into `project`;
+    returns a report by outcome."""
     report = {name: [] for name in ("updated", "added", "removed", "merged", "conflicted", "duplicated",
                                     "kept", "skipped", "regenerated")}
     empty = base.parent / "empty"
@@ -380,7 +381,8 @@ def merge(project, base, new, base_label, new_label):
             continue
         if not current.is_file():
             if old.is_file():
-                report["skipped"].append(f"{relative} (the template changed it; this project removed it)")
+                report["skipped"].append(missing_hooks(relative, theirs, new_commit)
+                                         or f"{relative} (the template changed it; this project removed it)")
             elif removed := removed_directory(project, base_files, relative):
                 report["skipped"].append(f"{relative} (the template added it to {removed}, which this project removed)")
             else:
@@ -441,6 +443,26 @@ def keep_filled_tables(text):
         return match[1]
 
     return FILLED_TABLE.sub(project_side, text), kept
+
+
+def missing_hooks(relative, theirs, commit):
+    """The report line for a Claude Code settings file the project lacks while the template's holds
+    hooks, or None.
+
+    A project adopted onto the template never had `.claude/settings.json`, and one that deleted it
+    looks the same, so the file stays skipped; but its hooks (the building blocks at session start,
+    the load gate) are meant for every project, so the line names the events missed and where to
+    copy them from."""
+    if relative != ".claude/settings.json":
+        return None
+    try:
+        hooks = json.loads(theirs.read_text()).get("hooks")
+    except (ValueError, AttributeError):
+        return None
+    if not hooks:
+        return None
+    return (f"{relative} (this project has none, so the template's hooks aren't installed: {', '.join(hooks)}; "
+            f"copy its \"hooks\" key from `git -C {TEMPLATE} show {commit[:12]}:{relative}`)")
 
 
 def removed_directory(project, base_files, relative):
@@ -555,7 +577,7 @@ def update(arguments):
         base = render(old_commit, stamp, scratch)
         new = render(new_commit, stamp, scratch)
         swift_note = follow_project_swift(project, base, new)
-        report = merge(project, base, new, f"template {old_commit[:12]}", f"template {new_commit[:12]}")
+        report = merge(project, base, new, f"template {old_commit[:12]}", f"template {new_commit[:12]}", new_commit)
     regenerate = regenerate_modules(project)
     stamp.update(commit=new_commit)
     if performance_note(project, stamp):
@@ -658,7 +680,7 @@ def add(arguments):
         base = render(commit, stamp, scratch)
         new = render(commit, with_options, scratch, variant=added)
         swift_note = follow_project_swift(project, base, new)
-        report = merge(project, base, new, f"template {commit[:12]}", f"template {commit[:12]} {added}")
+        report = merge(project, base, new, f"template {commit[:12]}", f"template {commit[:12]} {added}", commit)
     regenerate = regenerate_modules(project)
     write_stamp(project, with_options)
 
@@ -704,7 +726,7 @@ def remove(arguments):
         base = render(commit, stamp, scratch)
         new = render(commit, without_options, scratch, variant=removed)
         swift_note = follow_project_swift(project, base, new)
-        report = merge(project, base, new, f"template {commit[:12]}", f"template {commit[:12]} {removed}")
+        report = merge(project, base, new, f"template {commit[:12]}", f"template {commit[:12]} {removed}", commit)
     regenerate = regenerate_modules(project)
     write_stamp(project, without_options)
 
@@ -739,7 +761,7 @@ def retype(arguments):
         new = render(commit, retyped, scratch, variant=f"-{arguments.type}")
         swift_note = follow_project_swift(project, base, new)
         report = merge(project, base, new, f"template {commit[:12]} {stamp['type']}",
-                       f"template {commit[:12]} {arguments.type}")
+                       f"template {commit[:12]} {arguments.type}", commit)
     regenerate = regenerate_modules(project)
     write_stamp(project, retyped)
 

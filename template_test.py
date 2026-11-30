@@ -3105,6 +3105,53 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertNotIn("Valediction", duplicates)
         self.assertTrue((project / "Sources" / "Greetings" / "Valediction.swift").is_file())
 
+    def test_update_reports_the_hooks_a_project_without_claude_settings_misses_and_adds_no_file(self):
+        # An adopted project never had .claude/settings.json; to merge() that looks like a deletion.
+        project = self.project("no-settings", {}, "--library")
+        git("rm", "-q", ".claude/settings.json", cwd=project)
+        git("commit", "-q", "-m", "no Claude settings", cwd=project)
+        git("checkout", "-q", "-b", "changes-settings", cwd=self.template)
+        settings_path = self.template / ".claude" / "settings.json"
+        settings = json.loads(settings_path.read_text())
+        settings["permissions"]["allow"].append("Bash(git show *)")
+        settings_path.write_text(json.dumps(settings, indent=2) + "\n")
+        git("commit", "-q", "-am", "one more permission", cwd=self.template)
+        after = git("rev-parse", "HEAD", cwd=self.template)
+        git("checkout", "-q", "main", cwd=self.template)
+        expected = (f".claude/settings.json (this project has none, so the template's hooks aren't installed: "
+                    f"SessionStart, PreToolUse; copy its \"hooks\" key from "
+                    f"`git -C {self.template.resolve()} show {after[:12]}:.claude/settings.json`)")
+
+        result = self.template_py("update", str(project), "--to", after)
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        skipped = result.stdout.split("Skipped:", 1)[-1].split("\n\n", 1)[0]
+        self.assertIn(expected, skipped)
+        self.assertNotIn("this project removed it", skipped)
+        self.assertFalse((project / ".claude" / "settings.json").exists())
+
+    def test_update_skips_a_claude_settings_file_without_hooks_the_project_removed_and_says_so(self):
+        project = self.project("no-hooks", {}, "--library")
+        git("rm", "-q", ".claude/settings.json", cwd=project)
+        git("commit", "-q", "-m", "no Claude settings", cwd=project)
+        git("checkout", "-q", "-b", "drops-hooks", cwd=self.template)
+        settings_path = self.template / ".claude" / "settings.json"
+        settings = json.loads(settings_path.read_text())
+        del settings["hooks"]
+        settings_path.write_text(json.dumps(settings, indent=2) + "\n")
+        git("commit", "-q", "-am", "no hooks", cwd=self.template)
+        after = git("rev-parse", "HEAD", cwd=self.template)
+        git("checkout", "-q", "main", cwd=self.template)
+        expected = ".claude/settings.json (the template changed it; this project removed it)"
+
+        result = self.template_py("update", str(project), "--to", after)
+
+        self.assertEqual(result.returncode, 0, result.stdout)
+        skipped = result.stdout.split("Skipped:", 1)[-1].split("\n\n", 1)[0]
+        self.assertIn(expected, skipped)
+        self.assertNotIn("hooks aren't installed", result.stdout)
+        self.assertFalse((project / ".claude" / "settings.json").exists())
+
     def test_update_reports_a_table_the_project_already_defines_and_never_leaves_the_empty_one_in_effect(self):
         # The template before it had MACROS: the stock file without its assignment.
         modules = self.template / "scripts" / "modules.py"
