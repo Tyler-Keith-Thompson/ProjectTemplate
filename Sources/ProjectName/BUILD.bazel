@@ -6,7 +6,7 @@ load("//tools:swift_rules.bzl", "swift_library")
 # Umbrella: `import ProjectName` imports every module.
 swift_library(
     name = "ProjectName",
-    srcs = glob(["**/*.swift"]),
+    srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]),
     module_name = "ProjectName",
     deps = [
         "//Sources/Greetings",

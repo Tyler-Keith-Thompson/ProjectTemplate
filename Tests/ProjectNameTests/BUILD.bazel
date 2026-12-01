@@ -12,7 +12,7 @@ swift_library(
     # Tests are found through metadata the linker would otherwise drop, since nothing
     # references them by name.
     alwayslink = True,
-    srcs = glob(["**/*.swift"]),
+    srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]),
     module_name = "ProjectNameTests",
     tags = ["debug-only"],
     # Read by //:package_swift_test, which checks Package.swift against the Bazel graph.

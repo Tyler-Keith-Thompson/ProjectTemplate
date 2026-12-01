@@ -6,7 +6,7 @@ load("//tools:swift_rules.bzl", "swift_library")
 # Greeting: a greeting composed from a name and modifiers. Replace with the first real module.
 swift_library(
     name = "Greetings",
-    srcs = glob(["**/*.swift"]),
+    srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]),
     module_name = "Greetings",
     visibility = ["//visibility:public"],
 )

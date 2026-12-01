@@ -701,15 +701,19 @@ def generated_bazel(name):
     return 'load("//tools:generated_sources.bzl", "generated_swift_source")\n', rules
 
 
-def swift_srcs(name, pattern='glob(["**/*.swift"])'):
-    """The `srcs` expression of target `name`'s sources: with generated sources (GENERATED_SOURCES),
-    the generators' outputs in place of the checked-in copies under Generated/."""
+def swift_srcs(name):
+    """The `srcs` expression of target `name`'s sources: every .swift file but those in its DocC
+    catalog, and with generated sources (GENERATED_SOURCES), the generators' outputs in place of the
+    checked-in copies under Generated/."""
+    # A catalog's .swift files are tutorial listings (`@Code`), resources DocC reads; SwiftPM
+    # leaves a .docc directory out of the sources too.
     sources = GENERATED_SOURCES.get(name, [])
     if not sources:
-        return pattern
+        return 'glob(["**/*.swift"], exclude = ["*.docc/**"])'
     # allow_empty: a target whose only sources are generated (a test target of the docs' examples)
     # has nothing left once its copies are excluded.
-    return pattern[:-1] + ', exclude = ["Generated/**"], allow_empty = True)' + " + [" + ", ".join(f'":{s}"' for s, _, _, _ in sources) + "]"
+    return ('glob(["**/*.swift"], exclude = ["*.docc/**", "Generated/**"], allow_empty = True) + ['
+            + ", ".join(f'":{s}"' for s, _, _, _ in sources) + "]")
 
 
 def language_features(name):
@@ -1639,7 +1643,7 @@ def build_bazel(name, description, deps, linked=()):
     #|         "# //Firmware:Modules links into the firmware.\n"
     #|         "embedded_swift_module(\n"
     #|         f'    name = "{name}Embedded",\n'
-    #|         '    srcs = glob(["**/*.swift"]),\n'
+    #|         '    srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]),\n'
     #|         f'    module_name = "{name}",\n'
     #|         f'    package_name = "{PROJECT.lower()}",\n'
     #|         f"{copts_attr(name)}"
@@ -1759,7 +1763,7 @@ def executable_build_bazel(name, description, deps):
         f"# {description}\n"
         "swift_binary(\n"
         f'    name = "{name}",\n'
-        '    srcs = glob(["**/*.swift"]),\n'
+        '    srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]),\n'
         f'    module_name = "{name}",\n'
         f"{deps_attr}"
         '    visibility = ["//visibility:public"],\n'
@@ -1782,7 +1786,7 @@ def macro_build_bazel(name, description, deps):
         "# The sources, which the plugin's tests also compile as a library (MACROS in scripts/modules.py).\n"
         "filegroup(\n"
         '    name = "srcs",\n'
-        '    srcs = glob(["**/*.swift"]),\n'
+        '    srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]),\n'
         '    visibility = ["//Tests:__subpackages__"],\n'
         ")\n"
     )

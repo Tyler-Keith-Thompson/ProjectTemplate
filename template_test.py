@@ -2517,7 +2517,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertIn('.testTarget(name: "GreetingsTests"', manifest)
         self.assertIn('resources: [.copy("Fixtures")]),', manifest.split('.testTarget(name: "GreetingsTests"')[1].splitlines()[0])
-        self.assertIn('srcs = glob(["**/*.swift"]) + [":ResourcesAccessor"],', build)
+        self.assertIn('srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]) + [":ResourcesAccessor"],', build)
         self.assertIn('data = module_resources_data("Resources"),', build)
         self.assertIn(f'bundle_name = "{NAME}_GreetingsTests",', build)
         self.assertNotEqual(unknown.returncode, 0)
@@ -2549,7 +2549,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertIn('load("//tools:generated_sources.bzl", "generated_swift_source")', build)
         self.assertIn('generated_swift_source(\n    name = "Phrases",\n    generator = "//tools:phrases",\n', build)
-        self.assertIn('srcs = glob(["**/*.swift"], exclude = ["Generated/**"], allow_empty = True) + [":Phrases"],', build)
+        self.assertIn('srcs = glob(["**/*.swift"], exclude = ["*.docc/**", "Generated/**"], allow_empty = True) + [":Phrases"],', build)
         self.assertNotEqual(unknown.returncode, 0)
         self.assertIn("GENERATED_SOURCES names NoSuchModule, which is neither a module nor a test target", unknown.stderr)
 
@@ -2567,7 +2567,7 @@ class TemplateCommandTests(unittest.TestCase):
         result = run(sys.executable, "scripts/modules.py", cwd=directory)
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('srcs = glob(["**/*.swift"], exclude = ["Generated/**"], allow_empty = True) + [":Examples"],',
+        self.assertIn('srcs = glob(["**/*.swift"], exclude = ["*.docc/**", "Generated/**"], allow_empty = True) + [":Examples"],',
                       (target / "BUILD.bazel").read_text())
 
     def test_wasi_test_refuses_an_unknown_target_before_building_and_fails_a_target_without_its_runner(self):
@@ -3114,6 +3114,34 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(expected_manifest, (directory / "Package.swift").read_text())
         self.assertIn(expected_label, (directory / "Sources" / "GreetingsMacros" / "BUILD.bazel").read_text())
+
+    def test_no_target_compiles_the_swift_files_in_its_docc_catalog(self):
+        library = self.render(self.scratch / "docc-listings", "--library")
+        modules = library / "scripts" / "modules.py"
+        modules.write_text(modules.read_text()
+                           .replace("MACROS = []", 'MACROS = [("GreetingsMacros", "Macros", "Expands #demo.", [])]', 1))
+        generated = run(sys.executable, "scripts/modules.py", cwd=library)
+        embedded = self.render(self.scratch / "docc-listings-embedded", "--embedded")
+        mcp = self.render(self.scratch / "docc-listings-mcp", "--mcp")
+        expected = 'srcs = glob(["**/*.swift"], exclude = ["*.docc/**"])'
+
+        builds = {
+            "module": (library / "Sources" / "Greetings" / "BUILD.bazel").read_text(),
+            "test target": (library / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text(),
+            "macro": (library / "Sources" / "GreetingsMacros" / "BUILD.bazel").read_text(),
+            "executable": (mcp / "Sources" / f"{NAME}MCP" / "BUILD.bazel").read_text(),
+        }
+        firmware = [path.read_text() for path in (embedded / "Sources").glob("*/BUILD.bazel")
+                    if "embedded_swift_module(" in path.read_text()]
+
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        for kind, build in builds.items():
+            with self.subTest(kind):
+                self.assertIn(expected, build)
+                self.assertNotIn('glob(["**/*.swift"])', build)
+        self.assertTrue(firmware)
+        for build in firmware:
+            self.assertEqual(build.count(expected), 2)
 
     def test_no_recipe_doc_names_the_example_module_which_a_project_replaces(self):
         directory = self.render(self.scratch / "recipe-docs", "--library", "--wasm", "--mutation", "--fuzz",
