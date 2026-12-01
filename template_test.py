@@ -3794,6 +3794,15 @@ class BuildingBlocksTests(unittest.TestCase):
         actual = [hook["command"] for entry in settings["hooks"]["SessionStart"] for hook in entry["hooks"]]
         self.assertEqual(actual, [expected])
 
+    def test_settings_turn_off_claude_codes_commit_and_pr_attribution(self):
+        # AGENTS.md's Git section forbids trailers; an empty attribution keeps Claude Code from adding them.
+        expected = {"commit": "", "pr": ""}
+
+        settings = json.loads((TEMPLATE / ".claude" / "settings.json").read_text())
+
+        actual = settings["attribution"]
+        self.assertEqual(actual, expected)
+
 
 if __name__ == "__main__":
     unittest.main()

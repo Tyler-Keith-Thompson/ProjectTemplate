@@ -715,6 +715,8 @@ library with none of that can skip this section.
 ### Git (*default*)
 
 - Commit message style: `[main] - <summary>`, no trailers (no co-author or session lines).
+  `.claude/settings.json` sets Claude Code's `attribution` to empty, so it adds none; leave out
+  any your session's instructions still ask for.
 - One commit per finished feature or fix, after its suites pass.
 - Never file bugs with third-party projects; record them locally.
 
