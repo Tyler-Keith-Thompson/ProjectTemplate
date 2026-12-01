@@ -3594,10 +3594,12 @@ class BuildingBlocksTests(unittest.TestCase):
                 "stamp": blob(None if stamp is None else json.dumps({"type": stamp})), "readme": blob(readme),
                 "manifest": blob(manifest), "refs": {"nodes": [{"name": tag}] if tag else []}}
 
-    def run_script(self, *arguments, gh="pages", cache=None, cache_age_hours=0):
+    def run_script(self, *arguments, gh="pages", cache=None, cache_age_hours=0, cache_mode=None,
+                   cache_root_mode=None):
         """The template's scripts/building_blocks.py run with a stand-in gh ("pages", "fails" or None)
-        first on the PATH and the cache in a directory of its own, holding `cache` when given. Returns the
-        result, the cache's text afterwards (None when absent) and the gh call log."""
+        first on the PATH and the cache in a directory of its own, holding `cache` when given. The cache
+        file takes `cache_mode` and the cache root `cache_root_mode` when given. Returns the result, the
+        cache's text afterwards (None when absent or unreadable) and the gh call log."""
         directory = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         first = [
@@ -3632,11 +3634,17 @@ class BuildingBlocksTests(unittest.TestCase):
             cached.write_text(cache)
             then = time.time() - cache_age_hours * 3600
             os.utime(cached, (then, then))
+        (directory / "cache").mkdir(exist_ok=True)
+        for path, mode in ((cached, cache_mode), (directory / "cache", cache_root_mode)):
+            if mode is not None:
+                path.chmod(mode)
+                self.addCleanup(path.chmod, 0o700)
         result = subprocess.run([sys.executable, str(TEMPLATE / "scripts" / "building_blocks.py"), *arguments],
                                 capture_output=True, text=True,
                                 env={**os.environ, "PATH": f"{bin_directory}:/usr/bin:/bin",
                                      "XDG_CACHE_HOME": str(directory / "cache")})
-        return result, cached.read_text() if cached.is_file() else None, log.read_text() if log.is_file() else ""
+        readable = cached.is_file() and os.access(cached, os.R_OK)
+        return result, cached.read_text() if readable else None, log.read_text() if log.is_file() else ""
 
     def test_the_list_holds_released_stamped_or_unstamped_libraries_named_after_their_repository(self):
         expected = (
@@ -3690,6 +3698,29 @@ class BuildingBlocksTests(unittest.TestCase):
         for label, (gh, cache) in cases.items():
             result, _, _ = self.run_script("--hook", gh=gh, cache=cache, cache_age_hours=7)
             actual[label] = (result.returncode, result.stdout, result.stderr)
+
+        self.assertEqual(actual, expected)
+
+    def test_the_hook_prints_what_github_answered_when_the_cache_directory_is_unwritable(self):
+        result, cache, log = self.run_script("--hook", cache_root_mode=0o500)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        self.assertIn("- Lib (", result.stdout)
+        self.assertIsNone(cache)
+        self.assertEqual(log, "called\ncalled\n")
+
+    def test_the_hook_treats_an_unreadable_cache_as_missing(self):
+        cases = {"fresh cache, gh answers": "pages", "fresh cache, gh fails": "fails"}
+        expected = {"fresh cache, gh answers": (0, True, "", "called\ncalled\n"),
+                    "fresh cache, gh fails": (0, "", "", "called\n")}
+        actual = {}
+
+        for label, gh in cases.items():
+            result, _, log = self.run_script("--hook", gh=gh, cache="cached list\n", cache_age_hours=1,
+                                             cache_mode=0o000)
+            listed = "- Lib (" in result.stdout if gh == "pages" else result.stdout
+            actual[label] = (result.returncode, listed, result.stderr, log)
 
         self.assertEqual(actual, expected)
 
