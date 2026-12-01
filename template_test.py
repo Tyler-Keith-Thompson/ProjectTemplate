@@ -236,6 +236,43 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("--ios brings --simulator's files too", removed.stderr)
         self.assertEqual(git("status", "--porcelain", cwd=project), "")
 
+    def test_remove_simulator_deletes_the_generated_file_only_its_generator_wrote(self):
+        project = self.project("remove-simulator", {"simulator": True}, "--library", "--simulator")
+        self.own_edits(project)
+        expected = self.render(self.scratch / "expected-no-simulator", "--library")
+        agents = expected / "AGENTS.md"
+        agents.write_text(agents.read_text().replace(PLACEHOLDER, DESCRIPTION))
+        (expected / "Sources" / "Greetings" / "Farewell.swift").write_text("public let farewell = \"Goodbye\"\n")
+        self.assertTrue((project / "tools" / "ios.bzl").is_file())
+
+        result = self.template_py("remove", str(project), "--simulator")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((project / "tools" / "ios.bzl").exists())
+        self.assertIn("tools/ios.bzl (generated, and scripts/modules.py no longer writes it)", result.stdout)
+        actual, wanted = tree(project), tree(expected)
+        self.assertEqual(sorted(actual), sorted(wanted))
+        for path in sorted(wanted):
+            self.assertEqual(actual[path], wanted[path], path)
+
+    def test_a_failed_regeneration_keeps_every_generated_file_with_its_time(self):
+        project = self.project("remove-simulator-failing", {"simulator": True}, "--library", "--simulator")
+        modules = project / "scripts" / "modules.py"
+        # It stops before writing anything, as a table check() refuses would.
+        modules.write_text(modules.read_text().replace("\ndef main():\n", "\ndef main():\n    sys.exit(\"broken\")\n", 1))
+        git("commit", "-q", "-am", "a broken table", cwd=project)
+        ios = project / "tools" / "ios.bzl"
+        expected = ios.stat().st_mtime_ns
+
+        result = self.template_py("remove", str(project), "--simulator")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("scripts/modules.py failed", result.stdout)
+        self.assertNotIn("no longer writes it", result.stdout)
+        self.assertTrue(ios.is_file())
+        actual = ios.stat().st_mtime_ns
+        self.assertEqual(actual, expected)
+
     def test_add_simulator_refuses_a_type_it_doesnt_apply_to(self):
         project = self.project("add-simulator-mcp", {"type": "mcp"}, "--mcp")
 

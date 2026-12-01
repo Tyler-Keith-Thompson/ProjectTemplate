@@ -578,7 +578,7 @@ def update(arguments):
         new = render(new_commit, stamp, scratch)
         swift_note = follow_project_swift(project, base, new)
         report = merge(project, base, new, f"template {old_commit[:12]}", f"template {new_commit[:12]}", new_commit)
-    regenerate = regenerate_modules(project)
+    regenerate = regenerate_modules(project, report)
     stamp.update(commit=new_commit)
     if performance_note(project, stamp):
         stamp["performance"] = False
@@ -592,10 +592,35 @@ def update(arguments):
     return print_report(report, regenerate, swift_note)
 
 
-def regenerate_modules(project):
+def regenerate_modules(project, report):
+    """Runs the project's scripts/modules.py, then deletes each generated file it no longer writes,
+    adding those to `report`'s removed."""
     if not (project / "scripts" / "modules.py").is_file():
         return None
-    return subprocess.run([sys.executable, "scripts/modules.py"], cwd=project, capture_output=True, text=True)
+    # Renders skip `just modules`, so merge() never sees a file only an option's generator wrote
+    # (tools/ios.bzl under --simulator): the project's own run is the one place that tells. Its
+    # write() always rewrites, so a generated file whose mtime survives the run was written by no
+    # one. The mtimes start at zero rather than being compared, since a file system's coarse clock
+    # could give a rewritten file the time it already had.
+    listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=project).split("\0")
+    generated = {relative: (project / relative).stat() for relative in filter(None, listed)
+                 if (project / relative).is_file() and is_generated(project / relative)}
+    for relative, stat in generated.items():
+        os.utime(project / relative, ns=(stat.st_atime_ns, 0))
+    result = subprocess.run([sys.executable, "scripts/modules.py"], cwd=project, capture_output=True, text=True)
+    for relative, stat in sorted(generated.items()):
+        path = project / relative
+        if not path.is_file() or path.stat().st_mtime_ns != 0:
+            continue
+        if result.returncode == 0:
+            delete(project, path)
+            if relative in report["regenerated"]:
+                report["regenerated"].remove(relative)
+            report["removed"].append(f"{relative} (generated, and scripts/modules.py no longer writes it)")
+        else:
+            # A failed run stopped partway, so an unwritten file may still be wanted.
+            os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    return result
 
 
 def print_report(report, regenerate, swift_note=None):
@@ -681,7 +706,7 @@ def add(arguments):
         new = render(commit, with_options, scratch, variant=added)
         swift_note = follow_project_swift(project, base, new)
         report = merge(project, base, new, f"template {commit[:12]}", f"template {commit[:12]} {added}", commit)
-    regenerate = regenerate_modules(project)
+    regenerate = regenerate_modules(project, report)
     write_stamp(project, with_options)
 
     print(f"{project.name}: {', '.join('--' + feature for feature in new_features)} at template {commit[:12]}\n")
@@ -727,7 +752,7 @@ def remove(arguments):
         new = render(commit, without_options, scratch, variant=removed)
         swift_note = follow_project_swift(project, base, new)
         report = merge(project, base, new, f"template {commit[:12]}", f"template {commit[:12]} {removed}", commit)
-    regenerate = regenerate_modules(project)
+    regenerate = regenerate_modules(project, report)
     write_stamp(project, without_options)
 
     print(f"{project.name}: without {', '.join('--' + feature for feature in wanted)} at template {commit[:12]}\n")
@@ -762,7 +787,7 @@ def retype(arguments):
         swift_note = follow_project_swift(project, base, new)
         report = merge(project, base, new, f"template {commit[:12]} {stamp['type']}",
                        f"template {commit[:12]} {arguments.type}", commit)
-    regenerate = regenerate_modules(project)
+    regenerate = regenerate_modules(project, report)
     write_stamp(project, retyped)
 
     print(f"{project.name}: {stamp['type']} -> {arguments.type} at template {commit[:12]}\n")
