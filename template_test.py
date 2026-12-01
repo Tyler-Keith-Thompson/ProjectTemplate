@@ -1659,7 +1659,7 @@ class TemplateCommandTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         build = (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
-        for platform, stem in [("tvos", "TV"), ("visionos", "Vision")]:
+        for platform, stem in [("watchos", "Watch"), ("tvos", "TV"), ("visionos", "Vision")]:
             simulator = build.split(f"{platform}_unit_test(\n    name = \"GreetingsTests{stem}Simulator\"")[1].split("\n)\n")[0]
             device_bundle = build.split(f"{platform}_unit_test(\n    name = \"GreetingsTests{stem}DeviceBundle\"")[1].split("\n)\n")[0]
             device = [block for block in build.split("apple_device_build_test(\n")[1:]
@@ -1670,26 +1670,28 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertIn('"manual"', device_bundle)
             self.assertIn(f'deps = [":GreetingsTests{stem}Library"],', device_bundle)
             self.assertIn(f'targets = [":GreetingsTests{stem}DeviceBundle"],', device)
-        # watchOS stays hostless.
-        watch = build.split("watchos_unit_test(\n")[1].split("\n)\n")[0]
-        self.assertNotIn("test_host", watch)
-        self.assertNotIn("WatchDeviceBundle", build)
-        self.assertIn('targets = [":GreetingsTestsWatchSimulator"],', build)
-        for platform in ("tvos", "visionos"):
+        for platform in ("watchos", "tvos", "visionos"):
             self.assertIn('name = "test_host",', (directory / "tools" / platform / "BUILD.bazel").read_text())
+        # The watch host is a watch-only app whose delegate holds the views ViewInspector hosts.
+        self.assertIn("WKWatchOnly", (directory / "tools" / "watchos" / "Info.plist").read_text())
+        self.assertIn("let testViewSubject",
+                      (directory / "tools" / "apple_simulator" / "test_host" / "TestHostDelegate.swift").read_text())
 
-    def test_check_refuses_a_hosted_target_with_no_tvos_or_visionos_run_or_a_host_out_of_step(self):
+    def test_check_refuses_a_hosted_target_with_no_platform_run_or_a_host_out_of_step(self):
         cases = [
-            ("--watchos", None, "only tvOS and visionOS simulator tests run hosted"),
-            ("--tvos", ('minimum_os_version = "18.0"', 'minimum_os_version = "17.0"'),
+            ([], None, "only watchOS, tvOS and visionOS simulator tests run hosted"),
+            (["--watchos"], ("watchos", 'minimum_os_version = "11.0"', 'minimum_os_version = "10.0"'),
+             "tools/watchos:test_host's minimum_os_version is 10.0 but WATCHOS_MINIMUM is 11.0"),
+            (["--tvos"], ("tvos", 'minimum_os_version = "18.0"', 'minimum_os_version = "17.0"'),
              "tools/tvos:test_host's minimum_os_version is 17.0 but TVOS_MINIMUM is 18.0"),
         ]
-        for option, host_edit, expected_message in cases:
-            directory = self.render(self.scratch / f"hosted-check{option}", "--library", option)
+        for options, host_edit, expected_message in cases:
+            directory = self.render(self.scratch / f"hosted-check{''.join(options)}", "--library", *options)
             modules = directory / "scripts" / "modules.py"
             modules.write_text(modules.read_text().replace("HOSTED_SIMULATOR_TESTS = []", 'HOSTED_SIMULATOR_TESTS = ["GreetingsTests"]', 1))
             if host_edit:
-                host = directory / "tools" / "tvos" / "BUILD.bazel"
+                platform, *host_edit = host_edit
+                host = directory / "tools" / platform / "BUILD.bazel"
                 self.assertIn(host_edit[0], host.read_text())
                 host.write_text(host.read_text().replace(*host_edit))
 
@@ -1697,6 +1699,79 @@ class TemplateCommandTests(unittest.TestCase):
 
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(expected_message, result.stderr)
+
+    def test_simulator_test_minimums_raise_one_targets_deployment_target_on_one_platform(self):
+        directory = self.render(self.scratch / "minimums-library", "--library", "--watchos", "--visionos")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text().replace(
+            "SIMULATOR_TEST_MINIMUMS = {}", 'SIMULATOR_TEST_MINIMUMS = {"GreetingsTests": {"visionos": "26.0"}}', 1)
+            .replace("HOSTED_SIMULATOR_TESTS = []", 'HOSTED_SIMULATOR_TESTS = ["GreetingsTests"]', 1))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
+        for name, expected in [("GreetingsTestsVisionSimulator", "26.0"), ("GreetingsTestsVisionDeviceBundle", "26.0"),
+                               ("GreetingsTestsWatchSimulator", "11.0"), ("GreetingsTestsWatchDeviceBundle", "11.0")]:
+            block = build.split(f'    name = "{name}",\n')[1].split("\n)\n")[0]
+            self.assertIn(f'minimum_os_version = "{expected}",', block, name)
+
+    def test_check_refuses_a_simulator_test_minimum_for_an_unknown_platform_an_unlisted_target_or_no_higher_version(self):
+        cases = [
+            ('{"GreetingsTests": {"ios": "26.0"}}', "a minimum for ios, which isn't watchos, tvos or visionos"),
+            ('{"GreetingsTests": {"tvos": "26.0"}}', "a tvos minimum, but TVOS_SIMULATOR_TESTS doesn't list it"),
+            ('{"GreetingsTests": {"visionos": "2.0"}}', "which isn't a version above VISIONOS_MINIMUM (2.0)"),
+            ('{"GreetingsTests": {"visionos": "latest"}}', "'latest' for visionos, which isn't a version above"),
+            ('{"GreetingsTests": {"visionos": "26"}}', None),
+        ]
+        directory = self.render(self.scratch / "minimums-check", "--library", "--visionos")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        for table, expected_message in cases:
+            modules.write_text(original.replace("SIMULATOR_TEST_MINIMUMS = {}", f"SIMULATOR_TEST_MINIMUMS = {table}", 1))
+
+            result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+            if expected_message is None:
+                self.assertEqual(result.returncode, 0, result.stderr)
+            else:
+                self.assertNotEqual(result.returncode, 0, table)
+                self.assertIn(expected_message, result.stderr)
+
+    def test_simulator_view_tests_leave_snapshot_testing_out_and_modules_on_apple_only_packages_get_no_platform_docs(self):
+        directory = self.render(self.scratch / "views-simulators", "--library", "--views", "--simulator", "--watchos",
+                                "--visionos")
+        modules = directory / "scripts" / "modules.py"
+        text = modules.read_text()
+        for table in ("SIMULATOR_TESTS", "WATCH_SIMULATOR_TESTS", "VISIONOS_SIMULATOR_TESTS"):
+            text = re.sub(rf"^{table} = \[[^\]]*\]", f'{table} = ["GreetingsTests", "GreetingsUITests"]', text,
+                          count=1, flags=re.M)
+        row = 'Replace with the first real view module.", ["Greetings"'
+        self.assertIn(row, text)
+        text = text.replace(row, row + ', "viewinspector/ViewInspector"', 1)
+        modules.write_text(text.replace("HOSTED_SIMULATOR_TESTS = []", 'HOSTED_SIMULATOR_TESTS = ["GreetingsUITests"]', 1)
+                           .replace("SIMULATOR_TEST_MINIMUMS = {}",
+                                    'SIMULATOR_TEST_MINIMUMS = {"GreetingsUITests": {"visionos": "26.0"}}', 1))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = (directory / "Tests" / "GreetingsUITests" / "BUILD.bazel").read_text()
+        mac = build.split('    name = "GreetingsUITestsLibrary",\n')[1].split("\n)\n")[0]
+        self.assertIn("SnapshotTesting", mac)
+        self.assertIn("__Snapshots__", build)
+        for stem in ("Simulator", "Watch", "Vision"):
+            library = build.split(f'    name = "GreetingsUITests{stem}Library",\n')[1].split("\n)\n")[0]
+            self.assertIn("ViewInspector", library, stem)
+            self.assertNotIn("SnapshotTesting", library, stem)
+        self.assertIn('test_host = "//tools/watchos:test_host",', build)
+        self.assertNotIn("SymbolGraph", (directory / "Sources" / "GreetingsUI" / "BUILD.bazel").read_text())
+        # The umbrella reaches ViewInspector through GreetingsUI.
+        self.assertNotIn("SymbolGraph", (directory / "Sources" / NAME / "BUILD.bazel").read_text())
+        greetings = (directory / "Sources" / "Greetings" / "BUILD.bazel").read_text()
+        self.assertIn('":GreetingsWatchOSSymbolGraph"', greetings)
+        self.assertIn('":GreetingsVisionOSSymbolGraph"', greetings)
+        self.assertIn('"@swiftpkg_viewinspector//:ViewInspector.rspm"', (directory / "MODULE.bazel").read_text())
 
     def test_add_tvos_to_a_watchos_library_keeps_the_shared_runner_and_adds_its_own(self):
         project = self.project("add-tvos", {"watchos": True}, "--library", "--watchos")

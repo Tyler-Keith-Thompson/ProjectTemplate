@@ -505,8 +505,8 @@ fi
 if [ "$APPLE_SIMULATOR" = true ]; then
     copy_template templates/apple_simulator --exclude '.DS_Store'
 elif [ "$SIMULATOR" = true ]; then
-    # The iOS simulator tests' runner (tools/test_host:runner) takes the same rule; the tvOS and
-    # visionOS hosts' code isn't needed.
+    # The iOS simulator tests' runner (tools/test_host:runner) takes the same rule; the watchOS, tvOS
+    # and visionOS hosts' code isn't needed.
     copy_template templates/apple_simulator --exclude '.DS_Store' --exclude '/tools/apple_simulator/test_host/'
 fi
 [ "$APPLE_DOCS" = true ] && copy_template templates/apple_docs --exclude '.DS_Store'

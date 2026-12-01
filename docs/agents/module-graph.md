@@ -38,8 +38,9 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   holds code under `#if os(watchOS)`, `os(tvOS)` or `os(visionOS)`): its name in
   `WATCH_SIMULATOR_TESTS`, `TVOS_SIMULATOR_TESTS` or `VISIONOS_SIMULATOR_TESTS`, then `just modules`.
   It keeps its other runners and gains `//Tests/<Target>:<Target><Stem>Simulator` (the stems are
-  `Watch`, `TV` and `Vision`), a hostless `watchos_unit_test`, `tvos_unit_test` or
-  `visionos_unit_test` that `tools/<platform>`'s runner runs in the simulator, and
+  `Watch`, `TV` and `Vision`), a `watchos_unit_test`, `tvos_unit_test` or `visionos_unit_test`
+  (hostless, unless `HOSTED_SIMULATOR_TESTS` lists it) that `tools/<platform>`'s runner runs in the
+  simulator, and
   `<Target><Stem>Device`, which builds and links that bundle for the platform's devices (watchOS's
   `arm64_32` has a 32-bit `Int`; tvOS and visionOS are `arm64`). `just test` runs both on a Mac;
   Linux skips them. Each runner is an instance of `tools/apple_simulator`'s rule, which holds the
@@ -49,19 +50,33 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   as none of those has them. A target that depends on an iOS module, a Bazel label or a compiler
   plugin can't be listed. Keep `WATCHOS_MINIMUM`, `TVOS_MINIMUM` and `VISIONOS_MINIMUM` in step with
   `PLATFORMS`' `.watchOS`, `.tvOS` and `.visionOS`. A target in `PERFORMANCE_TESTS` too takes only
-  its debug tests into the simulator.
-- Run a tvOS or visionOS simulator test inside an app (code that reads `UIApplication.shared`, its
-  `connectedScenes` or a window's scene, which a hostless bundle has none of): its name in
-  `HOSTED_SIMULATOR_TESTS` as well, then `just modules`. Its `<Target>TVSimulator` and
-  `<Target>VisionSimulator` take `tools/<platform>:test_host` as their `test_host`, and the runner
-  runs them through an xctestrun file and `xcodebuild test-without-building`, one hosted run per
-  simulator at a time (the wait is bounded by the test's timeout). A hosted run is slower, so list
-  only what needs it. The device build links `<Target><Stem>DeviceBundle`, a hostless `manual` copy,
-  as a hosted bundle needs a provisioning profile to build for a device. watchOS tests stay hostless.
-  Keep each host's `minimum_os_version` equal to `TVOS_MINIMUM` or `VISIONOS_MINIMUM` (`just
-  modules` checks). `--test_filter` takes `Suite`, `Suite/test()` or `Module.Suite/test()`
-  entries, and a hosted run also takes `-` entries to skip; the result bundle lands in the test's
-  outputs (`bazel-testlogs/.../test.outputs`).
+  its debug tests into the simulator. The simulator builds of a test target leave out
+  SnapshotTesting: snapshot tests are the Mac's, and it doesn't build for visionOS.
+- Run a watchOS, tvOS or visionOS simulator test inside an app (code that reads
+  `UIApplication.shared`, its `connectedScenes` or a window's scene, which a hostless bundle has
+  none of, or views ViewInspector hosts with `ViewHosting.host`): its name in
+  `HOSTED_SIMULATOR_TESTS` as well, then `just modules`. Its `<Target><Stem>Simulator` takes
+  `tools/<platform>:test_host` as its `test_host`, and the runner runs it through an xctestrun file
+  and `xcodebuild test-without-building`, one hosted run per simulator at a time (the wait is
+  bounded by the test's timeout). A hosted run is slower, so list only what needs it. The device
+  build links `<Target><Stem>DeviceBundle`, a hostless `manual` copy, as a hosted bundle needs a
+  provisioning profile to build for a device. On watchOS, where ViewInspector can't make a window,
+  the host is a single-target watch app whose root view shows the views a test hosts: its
+  application delegate holds the `testViewSubject` ViewInspector looks for
+  (`tools/apple_simulator/test_host`). Keep each host's `minimum_os_version` equal to
+  `WATCHOS_MINIMUM`, `TVOS_MINIMUM` or `VISIONOS_MINIMUM` (`just modules` checks).
+  `--test_filter` takes `Suite`, `Suite/test()` or `Module.Suite/test()` entries, and a hosted run
+  also takes `-` entries to skip; the result bundle lands in the test's outputs
+  (`bazel-testlogs/.../test.outputs`).
+- Build one test target's watchOS, tvOS or visionOS tests at a later deployment target than the
+  package's (a package it imports builds only from that version): the version in
+  `SIMULATOR_TEST_MINIMUMS` (`{"<Target>": {"visionos": "26.0"}}`), then `just modules`. Its unit
+  test and device bundle take it, and so do the modules they build. A SwiftPM package keeps the
+  minimum it declares, and rules_swift_package_manager refuses a target below it that imports it,
+  so a package that declares too low a minimum gets a `swift_deps.bazel_target_set_string` of its
+  `<platform>_minimum_os` in `MODULE.bazel`.
+  ViewInspector builds for visionOS only from 26, so `MODULE.bazel` raises its minimum already, <!-- views:line --><!-- visionos:line -->
+  and visionOS view tests need `{"visionos": "26.0"}`. <!-- views:line --><!-- visionos:line -->
 - Each table needs `tools/<platform>` and `tools/apple_simulator`, which `--watchos`, `--tvos` and
   `--visionos` ship (`just modules` refuses a table without them): from the project template's
   checkout, `./template.py add <project> --tvos`, say.

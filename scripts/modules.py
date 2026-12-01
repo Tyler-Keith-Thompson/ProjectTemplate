@@ -151,9 +151,10 @@ APPLE_ONLY_TESTS = []  # !views:line
 SIMULATOR_TESTS = []
 
 # Test targets that also run in the watchOS, tvOS or visionOS simulator, by name: tests of a library
-# module that holds code for that platform alone (`#if os(watchOS)`, `os(tvOS)`, `os(visionOS)`).
-# Each stays in Package.swift and keeps its other runners, and gains `<name><Stem>Simulator`, a
-# hostless unit test of the same tests that tools/<platform>'s runner runs in the simulator, and
+# module that holds code for that platform alone (`#if os(watchOS)`, `os(tvOS)`, `os(visionOS)`),
+# or of views. Each stays in Package.swift and keeps its other runners, and gains
+# `<name><Stem>Simulator`, a unit test of the same tests (hostless, unless HOSTED_SIMULATOR_TESTS
+# lists it) that tools/<platform>'s runner runs in the simulator, and
 # `<name><Stem>Device`, which builds and links that bundle for the platform's devices (watchOS's
 # arm64_32 has a 32-bit `Int`). The stems are Watch, TV and Vision (apple_simulator_platforms). Bazel
 # runs both on macOS alone. Its exit tests sit under `#if !os(iOS) && !os(watchOS) && !os(tvOS) &&
@@ -166,13 +167,30 @@ TVOS_SIMULATOR_TESTS = []  # !tvos:line
 #| TVOS_SIMULATOR_TESTS = ["GreetingsTests"]  # tvos:line
 VISIONOS_SIMULATOR_TESTS = []  # !visionos:line
 #| VISIONOS_SIMULATOR_TESTS = ["GreetingsTests"]  # visionos:line
-# Of the test targets in TVOS_SIMULATOR_TESTS and VISIONOS_SIMULATOR_TESTS, those whose tests run
-# inside a host app (tools/<platform>:test_host) rather than hostless: tests of code that needs a
-# running application or a scene (UIApplication.shared, connectedScenes, a window). A hosted run goes
-# through xcodebuild and is slower, so list only what needs it. The device build of a hosted target
-# links a hostless copy of the bundle (`<name><Stem>DeviceBundle`), as a hosted bundle can't be
-# built for a device without a provisioning profile. watchOS tests run hostless.
+# Of the test targets in WATCH_SIMULATOR_TESTS, TVOS_SIMULATOR_TESTS and VISIONOS_SIMULATOR_TESTS,
+# those whose tests run inside a host app (tools/<platform>:test_host) rather than hostless: tests of
+# code that needs a running application or a scene (UIApplication.shared, connectedScenes, a window),
+# or, on watchOS, views ViewInspector hosts (`ViewHosting.host`), which it shows through the host
+# app's root view. A hosted run goes through xcodebuild and is slower, so list only what needs it.
+# The device build of a hosted target links a hostless copy of the bundle
+# (`<name><Stem>DeviceBundle`), as a hosted bundle can't be built for a device without a
+# provisioning profile.
 HOSTED_SIMULATOR_TESTS = []
+
+# Deployment targets above WATCHOS_MINIMUM, TVOS_MINIMUM or VISIONOS_MINIMUM for one test target's
+# watchOS, tvOS or visionOS tests, by test target name and platform ("watchos", "tvos", "visionos"):
+# for tests of a package that builds only at a later version. Its unit test and device build take the
+# version, and so do the first-party modules they build; a package keeps the minimum it declares,
+# and rules_swift_package_manager refuses a target below it that imports it.
+# views:begin
+# visionos:begin
+# ViewInspector 0.10.5 doesn't compile for visionOS below 26: its
+# Sources/ViewInspector/SwiftUI/GlassEffectContainer.swift:130 uses `GlassEffect`, visionOS 26 API,
+# without an availability check. MODULE.bazel raises its declared visionOS minimum to 26, so the
+# visionOS view tests build at 26 too. Drop both once a release builds for visionOS 2.
+# visionos:end
+# views:end
+SIMULATOR_TEST_MINIMUMS = {}
 
 # Environment variables a test target's tests read, by test target name: Bazel runs a test with
 # almost none of the caller's environment, so each name listed is handed through to that target's
@@ -264,8 +282,9 @@ VISIONOS_MINIMUM = "2.0"
 #| # a Mac, each documented module's archive also takes its symbol graph built for each one's devices
 #| # (`<Module><Name>SymbolGraph`, tools/docc.bzl), so API under `#if canImport(UIKit)` or
 #| # `#if os(watchOS)` gets a page. Linux documents the host's API alone. Remove a platform whose
-#| # builds a module can't take. visionOS's deployment target reaches its build through
-#| # --minimum_os_version, as rules_apple sets it, since Bazel has no --visionos_minimum_os.
+#| # builds no module can take; a module on an Apple-only package gets none (docs_platforms).
+#| # visionOS's deployment target reaches its build through --minimum_os_version, as rules_apple sets
+#| # it, since Bazel has no --visionos_minimum_os.
 #| DOCS_PLATFORMS = [
 #|     ("ios", "IOS", IOS_MINIMUM),  # simulator:line
 #|     ("watchos", "WatchOS", WATCHOS_MINIMUM),  # watchos:line
@@ -799,13 +818,25 @@ def check():
         "and --simulator ship: from the project template's checkout, ./template.py add <project> --ios for "
         "an iOS app, or --simulator for the modules and their tests alone")
     # !simulator:end
-    hostable = set(TVOS_SIMULATOR_TESTS) | set(VISIONOS_SIMULATOR_TESTS)
+    hostable = set(WATCH_SIMULATOR_TESTS) | set(TVOS_SIMULATOR_TESTS) | set(VISIONOS_SIMULATOR_TESTS)
     for name in HOSTED_SIMULATOR_TESTS:
         assert name in hostable, (
-            f"HOSTED_SIMULATOR_TESTS names {name}, which neither TVOS_SIMULATOR_TESTS nor VISIONOS_SIMULATOR_TESTS "
-            "lists: only tvOS and visionOS simulator tests run hosted")
+            f"HOSTED_SIMULATOR_TESTS names {name}, which none of WATCH_SIMULATOR_TESTS, TVOS_SIMULATOR_TESTS and "
+            "VISIONOS_SIMULATOR_TESTS lists: only watchOS, tvOS and visionOS simulator tests run hosted")
+    tables = {platform: (table, minimum) for platform, _, table, minimum, _ in apple_simulator_platforms()}
+    for name, minimums in SIMULATOR_TEST_MINIMUMS.items():
+        for platform, version in minimums.items():
+            assert platform in tables, \
+                f"SIMULATOR_TEST_MINIMUMS gives {name} a minimum for {platform}, which isn't watchos, tvos or visionos"
+            table, minimum = tables[platform]
+            assert name in table, (
+                f"SIMULATOR_TEST_MINIMUMS gives {name} a {platform} minimum, but "
+                f"{apple_simulator_table_name(platform)} doesn't list it")
+            assert os_version(version) and os_version(version) > os_version(minimum), (
+                f"SIMULATOR_TEST_MINIMUMS gives {name} {version!r} for {platform}, which isn't a version above "
+                f"{apple_simulator_minimum_name(platform)} ({minimum})")
     for platform, _, table, minimum, os_name in apple_simulator_platforms():
-        if platform == "watchos" or not any(name in HOSTED_SIMULATOR_TESTS for name in table):
+        if not any(name in HOSTED_SIMULATOR_TESTS for name in table):
             continue
         with open(os.path.join(ROOT, "tools", platform, "BUILD.bazel")) as file:
             host = re.search(r'name = "test_host",.*?minimum_os_version = "([^"]+)"', file.read(), re.S)
@@ -1118,6 +1149,11 @@ def semantic_version(text):
     allowed), else None."""
     match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?", text)
     return tuple(int(part) for part in match.groups()) if match else None
+
+
+def os_version(text):
+    """`text`'s components when it is an operating system version such as "26.0", else None."""
+    return tuple(int(part) for part in text.split(".")) if re.fullmatch(r"\d+(?:\.\d+){0,2}", text) else None
 
 
 def umbrella_import(name):
@@ -1542,13 +1578,31 @@ def dependency_manifest():
 
 
 # apple_docs:begin
-#| def platform_symbol_graphs_bazel(name, testing_attr):
+#| def docs_platforms(deps):
+#|     """The DOCS_PLATFORMS a module with `deps` is documented for besides the Mac: none when it uses an
+#|     Apple-only package (APPLE_ONLY_PACKAGES), directly or through other modules (the umbrella), as
+#|     those are view-test tools that don't build for every platform's devices (ViewInspector doesn't
+#|     for visionOS's), and a module on one has the same API everywhere it builds."""
+#|     modules = {m[0]: m[3] for m in MODULES}
+#|     seen, pending = set(), list(deps)
+#|     while pending:
+#|         d = pending.pop()
+#|         if d in seen:
+#|             continue
+#|         seen.add(d)
+#|         if apple_only(d):
+#|             return []
+#|         pending += modules.get(d, [])
+#|     return DOCS_PLATFORMS
+#|
+#|
+#| def platform_symbol_graphs_bazel(name, testing_attr, platforms):
 #|     """A documented module's `platform_symbol_graphs` attribute and its symbol graph for each of
-#|     DOCS_PLATFORMS, or two empty strings when the list is empty. The select gives Linux none, since
+#|     `platforms`, or two empty strings when the list is empty. The select gives Linux none, since
 #|     only Xcode has the SDKs."""
-#|     if not DOCS_PLATFORMS:
+#|     if not platforms:
 #|         return "", ""
-#|     labels = "".join(f'            ":{name}{stem}SymbolGraph",\n' for _, stem, _ in DOCS_PLATFORMS)
+#|     labels = "".join(f'            ":{name}{stem}SymbolGraph",\n' for _, stem, _ in platforms)
 #|     attr = (
 #|         "    platform_symbol_graphs = select({\n"
 #|         '        "@platforms//os:macos": [\n'
@@ -1566,7 +1620,7 @@ def dependency_manifest():
 #|         + f"{testing_attr}"
 #|         '    tags = ["manual"],\n'
 #|         ")\n"
-#|         for platform, stem, minimum in DOCS_PLATFORMS
+#|         for platform, stem, minimum in platforms
 #|     )
 #|     return attr, targets
 #|
@@ -1653,8 +1707,9 @@ def build_bazel(name, description, deps, linked=()):
     doc_deps_attr = f"    deps = [\n{doc_deps}    ],\n" if doc_deps else ""
     docs_testing_attr = "    always_include_developer_search_paths = True,\n" if name in TESTING_MODULES else ""
     # apple_docs:begin
-    #| docc_symbols = '"docc_archive", "docc_symbol_graph"' if DOCS_PLATFORMS else '"docc_archive"'
-    #| platform_graphs_attr, platform_graphs = platform_symbol_graphs_bazel(name, docs_testing_attr)
+    #| platforms = docs_platforms(deps)
+    #| docc_symbols = '"docc_archive", "docc_symbol_graph"' if platforms else '"docc_archive"'
+    #| platform_graphs_attr, platform_graphs = platform_symbol_graphs_bazel(name, docs_testing_attr, platforms)
     # apple_docs:end
     embedded_load = 'load("//tools:embedded.bzl", "embedded_swift_module")\n' if embedded else ""  # embedded:line
     return (
@@ -1878,7 +1933,7 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
     # A test target's fixtures (RESOURCES) are a bundle of their own, found by `Bundle.module`.
     resources = bool(RESOURCES.get(name))
     srcs += f' + [":{resources_target(name)}Accessor"]' if resources else ""
-    data = (['glob(["__Snapshots__/**"], allow_empty = True)'] if "swift-snapshot-testing/SnapshotTesting" in deps else []) \
+    data = (['glob(["__Snapshots__/**"], allow_empty = True)'] if SNAPSHOT_TESTING in deps else []) \
         + ([f'module_resources_data("{resources_target(name)}")'] if resources else [])
     data_attr = f"    data = {' + '.join(data)},\n" if data else ""
     compatible_attr = ('    target_compatible_with = select({\n'
@@ -1930,14 +1985,27 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
         + "".join(platform_half_bazel(name, deps, srcs, tags, env_attr, platform) for platform in platforms)
 
 
+# The snapshot package, whose tests only the Mac runs.
+SNAPSHOT_TESTING = "swift-snapshot-testing/SnapshotTesting"
+
+
+def simulator_deps(deps):
+    """A test target's `deps` for its simulator halves: all but SnapshotTesting. Snapshot tests are the
+    Mac's (`#if os(macOS)`), so no simulator test uses it, and its 1.19.7 doesn't build for visionOS
+    (Sources/SnapshotTesting/AssertSnapshot.swift:646 names `Image`, which Common/Internal.swift
+    declares for macOS, iOS, tvOS and watchOS alone)."""
+    return [d for d in deps if d != SNAPSHOT_TESTING]
+
+
 def platform_half_bazel(name, deps, srcs, tags, env_attr, platform):
     """The same tests as test target `name`'s library, built for `platform`, one of
     apple_simulator_platforms (WATCH_SIMULATOR_TESTS, TVOS_SIMULATOR_TESTS, VISIONOS_SIMULATOR_TESTS):
     a library of their own, with its fixtures' bundle (RESOURCES) as the iOS simulator half's; the
     unit test that runs it in the simulator; and the build of that bundle for devices."""
     bazel_name, stem, _, minimum, os_name = platform
+    minimum = SIMULATOR_TEST_MINIMUMS.get(name, {}).get(bazel_name, minimum)
     table_name = apple_simulator_table_name(bazel_name)
-    hosted = name in HOSTED_SIMULATOR_TESTS and bazel_name != "watchos"
+    hosted = name in HOSTED_SIMULATOR_TESTS
     # A hosted bundle needs a provisioning profile to build for a device, so the device build links
     # this hostless copy instead.
     device_bundle = (
@@ -1967,7 +2035,7 @@ def platform_half_bazel(name, deps, srcs, tags, env_attr, platform):
         f"{copts_attr(name)}"
         f"{tags_attr}"
         f'    target_compatible_with = ["@platforms//os:{bazel_name}"],\n'
-        f"{bazel_deps(deps, testing=True, ios=True)}"
+        f"{bazel_deps(simulator_deps(deps), testing=True, ios=True)}"
         ")\n\n"
         + (f"# A bundle in the {os_name} simulator, inside tools/{bazel_name}'s host app (HOSTED_SIMULATOR_TESTS),\n"
            f"# run by tools/{bazel_name}'s runner: rules_apple's own {os_name} runner only fails.\n"
@@ -2034,7 +2102,7 @@ def simulator_half_bazel(name, deps, srcs, tags, env_attr):
         f"{copts_attr(name)}"
         f"{tags_attr}"
         '    target_compatible_with = ["@platforms//os:ios"],\n'
-        f"{bazel_deps(deps, testing=True, ios=True)}"
+        f"{bazel_deps(simulator_deps(deps), testing=True, ios=True)}"
         ")\n\n"
         # tools/test_host:runner (tools/apple_simulator's rule), with no uninstall as the UI tests'
         # runner has (tools/ui_test). It reuses a booted simulator and xcodebuild installs over the

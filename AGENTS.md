@@ -27,7 +27,7 @@ tools/snapshots/                 assertBazelSnapshot: snapshot references read f
 Apps/ProjectName/                The iOS app: the composition root, Info.plist and the ios_application (`manual`) <!-- ios:line -->
 tools/test_host/                 The empty app every simulator test runs inside, so windows get a scene, and their runner <!-- simulator:line -->
 tools/ui_test/                   The runner every UI test (`ios_ui_test`) takes, or its pre-action for one's own: it uninstalls the app first <!-- simulator:line -->
-tools/watchos/                   The watchOS simulator tests' runner (WATCH_SIMULATOR_TESTS) <!-- watchos:line -->
+tools/watchos/                   The watchOS simulator tests' runner (WATCH_SIMULATOR_TESTS) and the hosted ones' app <!-- watchos:line -->
 tools/tvos/                      The tvOS simulator tests' runner (TVOS_SIMULATOR_TESTS) and the hosted ones' app <!-- tvos:line -->
 tools/visionos/                  The visionOS simulator tests' runner (VISIONOS_SIMULATOR_TESTS) and the hosted ones' app <!-- visionos:line -->
 tools/apple_simulator/           The runner rule those take, the host apps' code, and the rule that builds the tests for devices <!-- apple_simulator:line -->
@@ -197,9 +197,10 @@ Every shell command gets a timeout. macOS has no `timeout`; use
   (`scripts/modules.py`) runs in that simulator (`<Target>WatchSimulator`, `TVSimulator`, <!-- apple_simulator:line -->
   `VisionSimulator`) and is built and linked for its devices (`<Target>WatchDevice`, ...), under <!-- apple_simulator:line -->
   `just test` on a Mac with the runtime of Xcode's SDK for it installed; Linux skips both. Its exit <!-- apple_simulator:line -->
-  tests sit under `#if !os(iOS) && !os(watchOS) && !os(tvOS) && !os(visionOS)`. A tvOS or <!-- apple_simulator:line -->
-  visionOS test of code that needs a running app or a scene goes in `HOSTED_SIMULATOR_TESTS` too, <!-- apple_simulator:line -->
-  and runs inside `tools/<platform>:test_host`. `docs/agents/module-graph.md` has the rest. <!-- apple_simulator:line -->
+  tests sit under `#if !os(iOS) && !os(watchOS) && !os(tvOS) && !os(visionOS)`. A test of code <!-- apple_simulator:line -->
+  that needs a running app or a scene, or of views ViewInspector hosts, goes in <!-- apple_simulator:line -->
+  `HOSTED_SIMULATOR_TESTS` too, and runs inside `tools/<platform>:test_host`. <!-- apple_simulator:line -->
+  `docs/agents/module-graph.md` has the rest. <!-- apple_simulator:line -->
 <!-- wasm:begin -->
 
 ### 32-bit `Int` (WebAssembly)
@@ -418,9 +419,11 @@ one, built for macOS by Bazel and for every platform by SwiftPM.
   `sut.inspection.inspect` (`tap`, `setInput`), then inspect what it shows. They run `@MainActor`
   and `.serialized`. The view's `let inspection = Inspection<Self>()` and its `.onReceive` are the
   one hook production code carries for tests; the test target makes `Inspection` an
-  `InspectionEmissary`. To run them in the iOS simulator as well, widen their guard to
-  `#if os(macOS) || os(iOS)` and list the target in `SIMULATOR_TESTS`
-  (`docs/agents/module-graph.md`); the snapshot tests stay the Mac's.
+  `InspectionEmissary`. To run them in the simulators as well, guard them with
+  `#if canImport(ViewInspector)` and list the target in `SIMULATOR_TESTS` for iOS, and for watchOS,
+  tvOS and visionOS in their tables and `HOSTED_SIMULATOR_TESTS` (`docs/agents/module-graph.md`).
+  The snapshot tests stay the Mac's, and the simulator builds leave SnapshotTesting out. A
+  presentation macOS lacks (a full-screen cover) is tested under `#if !os(macOS)`.
 - **Snapshot tests** pin how each state renders, in light and dark: `ImageRenderer` draws the view
   in the color scheme the test sets, and `assertSnapshot` compares it with the reference in
   `__Snapshots__` beside the test (Bazel puts them in the test's runfiles). macOS doesn't scale
