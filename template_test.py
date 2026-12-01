@@ -2551,7 +2551,63 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn('generated_swift_source(\n    name = "Phrases",\n    generator = "//tools:phrases",\n', build)
         self.assertIn('srcs = glob(["**/*.swift"], exclude = ["*.docc/**", "Generated/**"], allow_empty = True) + [":Phrases"],', build)
         self.assertNotEqual(unknown.returncode, 0)
-        self.assertIn("GENERATED_SOURCES names NoSuchModule, which is neither a module nor a test target", unknown.stderr)
+        self.assertIn(f"GENERATED_SOURCES names NoSuchModule, which is neither a module, a test target nor {NAME}TestSupport", unknown.stderr)
+
+    def test_the_test_support_target_compiles_its_generated_sources(self):
+        directory = self.render(self.scratch / "generated-test-support", "--library")
+        modules = directory / "scripts" / "modules.py"
+        target = directory / "Tests" / f"{NAME}TestSupport"
+        (target / "Generated").mkdir()
+        (target / "Generated" / "Mocks.swift").write_text("")
+        declared = f'{{"{NAME}TestSupport": [("Mocks", "//tools:mocks", [], [])]}}'
+        modules.write_text(modules.read_text().replace("GENERATED_SOURCES = {}", f"GENERATED_SOURCES = {declared}", 1))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        build = (target / "BUILD.bazel").read_text()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('load("//tools:generated_sources.bzl", "generated_swift_source")', build)
+        self.assertIn('generated_swift_source(\n    name = "Mocks",\n    generator = "//tools:mocks",\n', build)
+        self.assertIn('srcs = glob(["**/*.swift"], exclude = ["*.docc/**", "Generated/**"], allow_empty = True) + [":Mocks"],',
+                      build)
+
+    def test_an_apple_only_generated_source_compiles_the_copies_off_apple_and_check_refuses_an_unlisted_name(self):
+        directory = self.render(self.scratch / "generated-apple-only", "--library")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        target = directory / "Sources" / "Greetings"
+        (target / "Generated" / "Schema").mkdir(parents=True)
+        (target / "Generated" / "Schema" / "Query.swift").write_text("")
+        (target / "Generated" / "Schema" / "Mutation.swift").write_text("")
+        (target / "Generated" / "Phrases.swift").write_text("")
+        (target / "Generated" / "Table.swift").write_text("")
+        declared = ('{"Greetings": [("Phrases", "//tools:phrases", [], []), '
+                    '("Schema", "//tools:schema", [], ["Query", "Mutation"]), ("Table", "//tools:table", [], [])]}')
+
+        def generate(apple_only):
+            modules.write_text(original
+                               .replace("GENERATED_SOURCES = {}", f"GENERATED_SOURCES = {declared}", 1)
+                               .replace("APPLE_ONLY_GENERATED_SOURCES = []", f"APPLE_ONLY_GENERATED_SOURCES = {apple_only}", 1))
+            return run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        listed = generate('["Schema", "Table"]')
+        build = (target / "BUILD.bazel").read_text()
+        unlisted = generate('["NoSuchSource"]')
+
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertIn('generated_swift_source(\n    name = "Schema",\n    generator = "//tools:schema",\n'
+                      '    outs = [\n        "Query",\n        "Mutation",\n    ],\n    apple_only = True,\n', build)
+        self.assertIn('generated_swift_source(\n    name = "Table",\n    generator = "//tools:table",\n    apple_only = True,\n',
+                      build)
+        self.assertNotIn('generator = "//tools:phrases",\n    apple_only', build)
+        self.assertIn('srcs = glob(["**/*.swift"], exclude = ["*.docc/**", "Generated/**"], allow_empty = True) + [":Phrases"]'
+                      ' + select({\n        "@platforms//os:macos": [\n            ":Schema",\n            ":Table",\n        ],\n',
+                      build)
+        self.assertIn('        "//conditions:default": [\n            "Generated/Schema/Query.swift",\n'
+                      '            "Generated/Schema/Mutation.swift",\n            "Generated/Table.swift",\n        ],\n    }),\n',
+                      build)
+        self.assertNotEqual(unlisted.returncode, 0)
+        self.assertIn("APPLE_ONLY_GENERATED_SOURCES names NoSuchSource, which GENERATED_SOURCES doesn't", unlisted.stderr)
 
     def test_a_target_whose_only_sources_are_generated_copies_globs_with_allow_empty(self):
         directory = self.render(self.scratch / "generated-only", "--library")

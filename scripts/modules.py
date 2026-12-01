@@ -334,9 +334,9 @@ TESTING_MODULES = []
 #  "GreetingsTests": [("copy", "Fixtures")], "GreetingsPerformanceTests": [("copy", "Fixtures")]}
 RESOURCES = {}
 
-# Swift sources a generator writes at build time: {module or test target: [(name, generator label,
-# input labels, output names)]}. Bazel compiles the generator's output, so it never goes stale
-# there; SwiftPM can't run the generator, so it compiles a checked-in copy, at
+# Swift sources a generator writes at build time: {module, test target or TEST_SUPPORT: [(name,
+# generator label, input labels, output names)]}. Bazel compiles the generator's output, so it never
+# goes stale there; SwiftPM can't run the generator, so it compiles a checked-in copy, at
 # <target directory>/Generated/<name>.swift, or with output names Generated/<name>/<output>.swift
 # for each. `just sources` refreshes the copies, and <name>_test fails while one differs from what
 # the generator writes (tools/generated_sources.bzl). The generator gets the inputs' paths as
@@ -346,6 +346,12 @@ RESOURCES = {}
 # (tools/benchmarks.bzl).  # benchmarks:line
 # {"Greetings": [("Phrases", "//tools/phrases", ["//Sources/Greetings:phrases.txt"], [])]}
 GENERATED_SOURCES = {}
+
+# Names of GENERATED_SOURCES whose generator runs on a Mac alone (a macOS-only binary). Bazel
+# compiles the generator's output for Apple platforms and the checked-in copies elsewhere, and the
+# generator and <name>_test are incompatible off Apple OSes, so Linux skips them.
+# ["Phrases"]
+APPLE_ONLY_GENERATED_SOURCES = []
 
 # Compiler plugins holding macros: (name, group, description, dependencies), whose dependencies
 # are packages' products (swift-syntax's) and modules from MODULES: a library holding expansions
@@ -659,8 +665,16 @@ def generated_copies(name):
 
 
 def check_generated_sources(names, tests):
+    every = [source for sources in GENERATED_SOURCES.values() for source, _, _, _ in sources]
+    assert len(APPLE_ONLY_GENERATED_SOURCES) == len(set(APPLE_ONLY_GENERATED_SOURCES)), \
+        "APPLE_ONLY_GENERATED_SOURCES names a source twice"
+    for source in APPLE_ONLY_GENERATED_SOURCES:
+        assert source in every, (
+            f"APPLE_ONLY_GENERATED_SOURCES names {source}, which GENERATED_SOURCES doesn't, so no checked-in "
+            "copies stand in for it off Apple OSes: list it in GENERATED_SOURCES, or leave it out")
     for name, sources in GENERATED_SOURCES.items():
-        assert name in names + tests, f"GENERATED_SOURCES names {name}, which is neither a module nor a test target"
+        assert name in names + tests + [TEST_SUPPORT], \
+            f"GENERATED_SOURCES names {name}, which is neither a module, a test target nor {TEST_SUPPORT}"
         assert name not in PERFORMANCE_TESTS, \
             f"GENERATED_SOURCES names {name}, whose Performance/ target would compile the copies: generate them into a module"
         assert name not in IOS_MODULES, f"GENERATED_SOURCES names the iOS module {name}, which only the simulator builds"
@@ -696,7 +710,8 @@ def generated_bazel(name):
             f"# {copy} is SwiftPM's copy (GENERATED_SOURCES in scripts/modules.py); Bazel compiles the\n"
             "# generator's output, and `just sources` refreshes the copy.\n"
             f'generated_swift_source(\n    name = "{source}",\n    generator = "{generator}",\n{inputs_attr}{outs_attr}'
-            f'    tags = ["{RELEASE_EXCLUDED_TAG}"],\n)\n\n'
+            + ("    apple_only = True,\n" if source in APPLE_ONLY_GENERATED_SOURCES else "")
+            + f'    tags = ["{RELEASE_EXCLUDED_TAG}"],\n)\n\n'
         )
     return 'load("//tools:generated_sources.bzl", "generated_swift_source")\n', rules
 
@@ -712,8 +727,20 @@ def swift_srcs(name):
         return 'glob(["**/*.swift"], exclude = ["*.docc/**"])'
     # allow_empty: a target whose only sources are generated (a test target of the docs' examples)
     # has nothing left once its copies are excluded.
-    return ('glob(["**/*.swift"], exclude = ["*.docc/**", "Generated/**"], allow_empty = True) + ['
-            + ", ".join(f'":{s}"' for s, _, _, _ in sources) + "]")
+    everywhere = [s for s, _, _, _ in sources if s not in APPLE_ONLY_GENERATED_SOURCES]
+    apple = [(s, outs) for s, _, _, outs in sources if s in APPLE_ONLY_GENERATED_SOURCES]
+    text = 'glob(["**/*.swift"], exclude = ["*.docc/**", "Generated/**"], allow_empty = True)'
+    if everywhere:
+        text += " + [" + ", ".join(f'":{s}"' for s in everywhere) + "]"
+    if apple:
+        # The generators' outputs on Apple OSes, the checked-in copies elsewhere
+        # (APPLE_ONLY_GENERATED_SOURCES), as bazel_deps selects Apple-only packages.
+        outputs = "".join(f'            ":{s}",\n' for s, _ in apple)
+        keys = "".join(f'        "@platforms//os:{os_name}": [\n{outputs}        ],\n' for os_name in APPLE_OSES)
+        copies = "".join(f'            "{copy}",\n' for s, outs in apple
+                         for copy in ([f"Generated/{s}/{o}.swift" for o in outs] if outs else [f"Generated/{s}.swift"]))
+        text += f' + select({{\n{keys}        "//conditions:default": [\n{copies}        ],\n    }})'
+    return text
 
 
 def language_features(name):
@@ -1888,14 +1915,17 @@ def differential_build_bazel():
 # differential:end
 def test_support_build_bazel():
     deps_attr = bazel_deps(TEST_SUPPORT_DEPENDENCIES)
+    generated_load, generated = generated_bazel(TEST_SUPPORT)
     return (
         "# GENERATED by scripts/modules.py — edit TEST_SUPPORT_DEPENDENCIES there, then run `just modules`.\n\n"
+        f"{generated_load}"
         'load("//tools:swift_rules.bzl", "swift_library")\n\n'
+        f"{generated}"
         "# Shared fixtures for every test target: data and generators only, no assertion helpers.\n"
         "swift_library(\n"
         f'    name = "{TEST_SUPPORT}",\n'
         "    testonly = True,\n"
-        '    srcs = glob(["**/*.swift"]),\n'
+        f"    srcs = {swift_srcs(TEST_SUPPORT)},\n"
         f'    module_name = "{TEST_SUPPORT}",\n'
         f"{deps_attr}"
         '    visibility = ["//visibility:public"],\n'
