@@ -2624,6 +2624,23 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("    - SwiftPM tests\n    - WASI / SwiftPM tests on WASI\n", (directory / ".trunk" / "trunk.yaml").read_text())
         self.assertIn(".github/workflows/WASI.yml", (directory / "docs" / "agents" / "wasm.md").read_text())
 
+    def test_wasm_how_to_explains_the_cancelled_time_limited_body_and_its_overload_only_with_wasm(self):
+        with_wasm = self.render(self.scratch / "time-limit-wasm", "--library", "--wasm")
+        without_wasm = self.render(self.scratch / "time-limit-plain", "--library")
+        expected_cause = "runs on in a\n  cancelled task"
+        expected_subject = "a cancelled read of an\n  Afluent subject returns `nil` even with a value waiting"
+        expected_overload = "static func timeLimit(_ timeLimit: TimeLimitOnWASI) -> Self {\n              .enabled(if: true)"
+
+        actual = (with_wasm / "docs" / "agents" / "wasm.md").read_text()
+
+        self.assertIn(expected_cause, actual)
+        self.assertIn(expected_subject, actual)
+        self.assertIn("  #if os(WASI)\n", actual)
+        self.assertIn(expected_overload, actual)
+        self.assertFalse((without_wasm / "docs" / "agents" / "wasm.md").exists())
+        for path, text in tree(without_wasm).items():
+            self.assertNotIn(b"TimeLimitOnWASI", text, path)
+
     def test_no_wasi_job_renders_without_wasm_or_without_ci(self):
         without_wasm = self.render(self.scratch / "wasi-none", "--library", "--trunk")
         without_ci = self.render(self.scratch / "wasi-no-ci", "--library", "--wasm", "--no-ci")

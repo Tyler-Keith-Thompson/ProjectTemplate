@@ -62,6 +62,34 @@ ends it, such as a service whose completion shuts the group down, and pin the wh
   (Swift Testing's `--no-parallel`) costs each time-limited test its whole limit. A test that
   cancels a real-clock sleep waits it out the same way, which is one more reason code takes its
   clock from `Container` and tests advance a `TestClock`.
+- The body of a time-limited test that is still waiting when its limit passes runs on in a
+  cancelled task. Code that checks cancellation then takes another path: a cancelled read of an
+  Afluent subject returns `nil` even with a value waiting, so a test over subjects fails on WASI
+  alone. A test target whose tests await a subject under `.timeLimit` takes this file, which on
+  WASI turns `.timeLimit(.minutes(n))` into `.enabled(if: true)`:
+
+  ```swift
+  // TimeLimitOnWASI.swift
+  #if os(WASI)
+      import Testing
+
+      // On WASI the time limit's timer holds the one thread, and the body it stalls runs on
+      // cancelled. `just wasi-test` bounds each run with --timeout instead. `minutes(_:)` takes an
+      // Int, not `some BinaryInteger`, so the compiler prefers it to Swift Testing's.
+      struct TimeLimitOnWASI {
+          static func minutes(_ minutes: Int) -> Self { Self() }
+      }
+
+      extension Trait where Self == ConditionTrait {
+          static func timeLimit(_ timeLimit: TimeLimitOnWASI) -> Self {
+              .enabled(if: true)
+          }
+      }
+  #endif
+  ```
+
+  Each target needs its own copy, a performance target included. Without the limit a hang on
+  WASI holds the run until `--timeout` (an hour by default) rather than looking like a pass.
 - Without wasm tail calls, an await that doesn't suspend deepens both stacks. The script links a
   64 MB stack and gives wasmtime a 256 MB one, enough for a 10,000-deep chain of such awaits; a
   deeper one traps or hangs on WASI alone.
