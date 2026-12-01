@@ -10,6 +10,9 @@ import Testing
 import ViewInspector
 @testable import GreetingFeature
 
+// withMainSerialExecutor swaps a process-wide hook, which races when `swift test` runs several
+// targets in one process. Only Bazel runs this target (Package.swift leaves it out), one process
+// per target, and the main actor rules out a per-test QueueExecutor, so it stays.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct GreetingViewTests {

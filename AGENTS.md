@@ -353,7 +353,9 @@ modules, which build on services, which hold no UI (Seams and composition, below
 - **View tests** use ViewInspector: host the view (`ViewHosting.host`), act through
   `sut.inspection.inspect` (`setInput`, `tap`), advance the `TestClock`, then inspect what it shows.
   They run `@MainActor`, `.serialized`, under `withMainSerialExecutor`, each with its own
-  `withTestContainer`. The view's `let inspection = Inspection<Self>()` and its `.onReceive` are the
+  `withTestContainer`. The main actor rules out a test's own serial executor (Tests), and
+  `withMainSerialExecutor`'s process-wide hook is safe here because Package.swift leaves these
+  targets out: only Bazel runs them, one process per target. The view's `let inspection = Inspection<Self>()` and its `.onReceive` are the
   one hook production code carries for tests.
 - **Snapshot tests** pin how each state renders: light and dark, and Dynamic Type at `.xSmall` and
   `.accessibility5`, through `assertBazelSnapshot`. Each sets every trait it renders by, the color
@@ -417,7 +419,8 @@ one, built for macOS by Bazel and for every platform by SwiftPM.
   a protocol as that section says, in a module of its own below the views.
 - **View tests** use ViewInspector on the Mac: host the view (`ViewHosting.host`), act through
   `sut.inspection.inspect` (`tap`, `setInput`), then inspect what it shows. They run `@MainActor`
-  and `.serialized`. The view's `let inspection = Inspection<Self>()` and its `.onReceive` are the
+  and `.serialized`, without `withMainSerialExecutor`: `swift test` runs them too, in one process
+  with every other target (Tests, Deterministic concurrency). The view's `let inspection = Inspection<Self>()` and its `.onReceive` are the
   one hook production code carries for tests; the test target makes `Inspection` an
   `InspectionEmissary`. To run them in the simulators as well, guard them with
   `#if canImport(ViewInspector)` and list the target in `SIMULATOR_TESTS` for iOS, and for watchOS,
@@ -678,8 +681,16 @@ library with none of that can skip this section.
   `expected…` and `actual`. Where the call itself is the rule, `verify(mock)` pins it:
   `.called(.once)`, or `.called(.never)` for one that must not happen.
 - **Deterministic concurrency.** Never sleep to let something happen. Order concurrent work with
-  gates the test opens (a stub that awaits a `SingleValueSubject` the test sends), advance a
-  `TestClock`, and run main-actor tests under `withMainSerialExecutor` (swift-concurrency-extras).
+  gates the test opens (a stub that awaits a `SingleValueSubject` the test sends) and advance a
+  `TestClock`. When the order of nonisolated work matters, give each test its own serial executor
+  (Afluent): `let executor: QueueExecutor = .queue(label: "<test>")`, run the body under
+  `withTaskExecutorPreference(executor) { … }`, and start each reader with
+  `Task(executorPreference: executor) { … }`. That holds the order only while the suite, the test
+  and the reader closures are nonisolated (an actor, `@MainActor` included, beats the preference)
+  and nothing suspends between a reader's gate and its read. `QueueExecutor` needs Dispatch, so
+  such tests sit under `#if canImport(Dispatch)`. Don't use swift-concurrency-extras'
+  `withMainSerialExecutor` in a target `swift test` runs: it swaps a process-wide hook, and since
+  `swift test` runs every target in one process, suites swap it under each other.
   A suite that awaits carries `.timeLimit(.minutes(1))`, so a hang fails rather than stalls.
 - **Unhappy paths.** Every failure a seam can produce (a timeout, no network, a malformed
   response, a missing resource) has a test of what the caller sees.

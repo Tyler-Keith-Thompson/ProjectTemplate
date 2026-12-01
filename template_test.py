@@ -460,6 +460,26 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertTrue((full / "docs" / "agents" / "wasm.md").is_file())
         self.assertTrue((full / "docs" / "agents" / "benchmarks.md").is_file())
 
+    def test_agents_md_orders_tests_with_a_per_test_executor_and_keeps_the_process_wide_one_to_bazel_only_views(self):
+        expected_rule = ("give each test its own serial executor (Afluent): "
+                         "`let executor: QueueExecutor = .queue(label: \"<test>\")`")
+        expected_conditions = ("only while the suite, the test and the reader closures are nonisolated "
+                               "(an actor, `@MainActor` included, beats the preference) and nothing suspends "
+                               "between a reader's gate and its read")
+        expected_ban = "Don't use swift-concurrency-extras' `withMainSerialExecutor` in a target `swift test` runs"
+        expected_app_reason = "safe here because Package.swift leaves these targets out: only Bazel runs them"
+        renders = {flag: self.render(self.scratch / f"executor{flag}", flag) for flag in ("--library", "--server", "--app")}
+
+        actual = {flag: " ".join((directory / "AGENTS.md").read_text().split()) for flag, directory in renders.items()}
+
+        for flag, agents in actual.items():
+            self.assertIn(expected_rule, agents, flag)
+            self.assertIn(expected_conditions, agents, flag)
+            self.assertIn(expected_ban, agents, flag)
+        self.assertIn(expected_app_reason, actual["--app"])
+        self.assertNotIn(expected_app_reason, actual["--library"])
+        self.assertNotIn(expected_app_reason, actual["--server"])
+
     def test_update_brings_in_a_new_how_to_and_keeps_the_projects_own_agents_md_section(self):
         # The template before it shipped module-graph.md: its how-to written inline in AGENTS.md.
         agents_md = self.template / "AGENTS.md"
