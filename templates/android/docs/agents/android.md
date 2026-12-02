@@ -59,6 +59,11 @@ SDK; keep them in step.
   (`ThrowNew`), never traps. Add an instrumented test of each result and each exception.
 - **Another library module**: add its product to the `ProjectNameAndroid` target's dependencies in
   `Android/Swift/Package.swift`.
+- **A module that can't build for Android** (one on a package without Android support): list it in
+  `NON_ANDROID_TARGETS` (`scripts/modules.py`), with every module and executable that depends on
+  it, then `just modules`. On Android the umbrella then neither depends on it (`.when(platforms:)`)
+  nor imports it (`#if !os(Android)`). Its product stays in the manifest, which can't tell an
+  Android build from the host's, so keep it out of `Android/Swift/Package.swift`.
 - **The minimum Android version**: `minSdk` in `Android/app/build.gradle.kts` and `API_LEVEL` in
   `scripts/android.py`, together. The triple the Swift half builds for names it.
 - **Another ABI** (`x86_64` for an Intel Mac's emulator): `ABI` and `TRIPLE` in

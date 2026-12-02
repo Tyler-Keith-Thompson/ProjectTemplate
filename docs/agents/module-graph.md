@@ -192,3 +192,9 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   module, executable or test target that can't goes in `NON_WINDOWS_TARGETS`, with everything that
   depends on it (`docs/agents/windows.md`).
 <!-- windows:end -->
+<!-- android:begin -->
+- A module or executable that can't build for Android goes in `NON_ANDROID_TARGETS`, with every
+  module and executable that depends on it. The umbrella neither depends on it nor imports it on
+  Android, and `Android/Swift/Package.swift` must not depend on its product
+  (`docs/agents/android.md`).
+<!-- android:end -->

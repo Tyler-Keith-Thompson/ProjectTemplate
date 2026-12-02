@@ -1419,6 +1419,82 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertNotEqual(found[row].returncode, 0, row)
             self.assertIn(message, found[row].stderr, row)
 
+    def test_non_android_targets_leave_modules_out_of_the_umbrella_on_android_alone(self):
+        directory = self.render(self.scratch / "android-tables", "--library", "--android", "--windows")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text()
+                           .replace("NON_ANDROID_TARGETS = []\n", 'NON_ANDROID_TARGETS = ["Greetings"]\n')
+                           .replace("NON_WINDOWS_TARGETS = []\n", 'NON_WINDOWS_TARGETS = ["Greetings", "GreetingsTests"]\n'))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = (directory / "Package.swift").read_text()
+        umbrella = (directory / "Sources" / NAME / f"{NAME}.swift").read_text()
+        self.assertIn('let nonAndroidTargets: Set<String> = ["Greetings"]\n', manifest)
+        self.assertIn("    .linux, .windows, .wasi, .openbsd,\n", manifest)
+        self.assertIn(f'    .target(name: "{NAME}", dependencies: ["Greetings"].filter {{ !nonWindowsTargets.contains($0) }}'
+                      ".map { Target.Dependency.target(name: $0, condition: nonAndroidTargets.contains($0) "
+                      "? .when(platforms: nonAndroidPlatforms) : nil) }, exclude: bazelFiles),\n", manifest)
+        self.assertIn("    products: products.filter { !nonWindowsTargets.contains($0.name) },\n", manifest)
+        self.assertIn("#if !os(Windows) && !os(Android)\n@_exported import Greetings\n#endif\n", umbrella)
+
+    def test_non_android_targets_refuses_unknown_names_test_targets_and_a_dependent_left_in(self):
+        cases = [
+            ('NON_ANDROID_TARGETS = ["Nope"]\n', "NON_ANDROID_TARGETS names Nope, which is no module or executable"),
+            ('NON_ANDROID_TARGETS = ["GreetingsTests"]\n', "NON_ANDROID_TARGETS names GreetingsTests, which is no module or executable"),
+            ('NON_ANDROID_TARGETS = ["Greetings"]\n', "Greeter depends on Greetings, which NON_ANDROID_TARGETS leaves out of Android: list"),
+        ]
+        directory = self.render(self.scratch / "android-refusals", "--library", "--android")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text().replace("EXECUTABLES = [\n", 'EXECUTABLES = [\n    ("Greeter", "Greets.", ["Greetings"]),\n', 1)
+        (directory / "Sources" / "Greeter").mkdir()
+        (directory / "Sources" / "Greeter" / "main.swift").write_text("import Greetings\n")
+        found = {}
+
+        for row, _ in cases:
+            modules.write_text(original.replace("NON_ANDROID_TARGETS = []\n", row))
+            found[row] = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        for row, message in cases:
+            self.assertNotEqual(found[row].returncode, 0, row)
+            self.assertIn(message, found[row].stderr, row)
+
+    def test_a_library_without_android_carries_no_non_android_targets(self):
+        directory = self.render(self.scratch / "no-android-targets", "--library", "--windows", "--wasm")
+
+        text = (directory / "scripts" / "modules.py").read_text()
+
+        self.assertNotIn("NON_ANDROID_TARGETS", text)
+        self.assertNotIn("nonAndroid", (directory / "Package.swift").read_text())
+        self.assertNotIn("NON_ANDROID_TARGETS", (directory / "docs" / "agents" / "module-graph.md").read_text())
+
+    def test_the_webassembly_run_compiles_alone_the_modules_whose_tests_it_leaves_out(self):
+        directory = self.render(self.scratch / "wasi-untested", "--library", "--wasm")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text()
+                           .replace("NON_WASI_TARGETS = []\n", f'NON_WASI_TARGETS = ["GreetingsTests", "{NAME}Tests"]\n'))
+        script = ("import sys\nsys.path.insert(0, 'scripts')\nimport wasi_test\n"
+                  "print(','.join(wasi_test.untested_modules(wasi_test.all_targets())))\n"
+                  "print(','.join(wasi_test.untested_modules(['GreetingsTests'])))\n"
+                  "calls = []\n"
+                  "wasi_test.build_untested_modules = lambda args, env, logs, names: calls.append(names) or []\n"
+                  "wasi_test.run_executables = lambda args, env, logs, names: []\n"
+                  "for argv in (['--executables'], ['--targets', 'nope'], []):\n"
+                  "    sys.argv = ['wasi_test.py', *argv]\n"
+                  "    wasi_test.main()\n"
+                  "print(calls)\n")
+        generated = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        actual = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True)
+
+        self.assertEqual(generated.returncode, 0, generated.stderr)
+        self.assertEqual(actual.returncode, 0, actual.stderr)
+        lines = actual.stdout.splitlines()
+        self.assertEqual(lines[0], "Greetings")
+        self.assertEqual(lines[1], "")
+        self.assertEqual(lines[-1], "[['Greetings']]")
+
     def windows_ci(self, directory, *, dirty=False, passes=True, before="", after="echo 42"):
         """The rendered scripts/windows_ci.py run against stand-in git and gh that log their arguments.
         `gh run list` runs `before` until git pushes the check branch, then `after`, with $count the
@@ -3243,8 +3319,10 @@ class TemplateCommandTests(unittest.TestCase):
 
         actual = [line for line in (directory / "justfile").read_text().splitlines()
                   if line.startswith("[doc(") and "Greetings" in line]
+        usage = (directory / "scripts" / "wasi_test.py").read_text().split('"""')[1]
 
         self.assertEqual(actual, expected)
+        self.assertNotIn("Greetings", usage)
 
     def test_a_compile_failure_test_finds_a_generated_module_maps_headers_relative_to_the_execution_root(self):
         directory = self.render(self.scratch / "compile-failure-clang", "--library")

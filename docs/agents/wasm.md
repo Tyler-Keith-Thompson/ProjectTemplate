@@ -110,3 +110,7 @@ ends it, such as a service whose completion shuts the group down, and pin the wh
   Bazel and every other platform still build them. A README example test that uses one goes in the
   list too. Prefer this to wrapping whole files in `#if !os(WASI)`, which leaves empty test runners
   reporting no tests.
+- A module can stay in while its tests go in `NON_WASI_TARGETS` (a test that traps only on WASI).
+  The whole run then compiles each library module no remaining test target reaches, alone
+  (`swift build --target <Module>`), without tests, so a compile break there still fails it.
+  `--targets` and `--executables` skip that step.

@@ -133,6 +133,17 @@ NON_WINDOWS_PACKAGES = []
 NON_WINDOWS_TARGETS = []
 
 # windows:end
+# android:begin
+# Modules and executables the Android app's build (Android/Swift, through scripts/android.py) can't
+# compile, by name. An Android build reaches a module only through a product Android/Swift depends
+# on, so these matter for the umbrella: on Android it neither depends on them
+# (`.when(platforms:)`) nor imports them. Their products stay in the manifest, which can't tell an
+# Android build from the host's; Android/Swift must not depend on one. Anything that depends on one
+# must be listed too. Test targets never build for Android. Bazel never builds for Android, so this
+# changes no BUILD.bazel.
+NON_ANDROID_TARGETS = []
+
+# android:end
 
 # Test targets with nothing to run off Apple platforms (all their tests under `#if os(macOS)`), by
 # name. Bazel runs them on macOS alone: elsewhere they are incompatible, so `bazel test //...` skips
@@ -941,6 +952,18 @@ def check():
             assert d not in NON_WINDOWS_TARGETS, \
                 f"{name} depends on {d}, which NON_WINDOWS_TARGETS leaves out of Windows: list {name} there too"
     # windows:end
+    # android:begin
+    android_targets = [m[0] for m in package_modules()] + [e[0] for e in EXECUTABLES]
+    for name in NON_ANDROID_TARGETS:
+        assert name in android_targets, \
+            f"NON_ANDROID_TARGETS names {name}, which is no module or executable Package.swift declares"
+    for name, deps in [(m[0], m[3]) for m in package_modules() + MACROS] + [(e[0], e[2]) for e in EXECUTABLES]:
+        if name in NON_ANDROID_TARGETS:
+            continue
+        for d in deps:
+            assert d not in NON_ANDROID_TARGETS, \
+                f"{name} depends on {d}, which NON_ANDROID_TARGETS leaves out of Android: list {name} there too"
+    # android:end
     for name, deps in [(m[0], m[3]) for m in MODULES + MACROS] + [(e[0], e[2]) for e in EXECUTABLES]:
         for d in deps:
             if "/" in d:
@@ -1193,6 +1216,7 @@ def umbrella_import(name):
     platforms = []
     platforms += ["WASI"] if name in NON_WASI_TARGETS else []  # wasm:line
     platforms += ["Windows"] if name in NON_WINDOWS_TARGETS else []  # windows:line
+    platforms += ["Android"] if name in NON_ANDROID_TARGETS else []  # android:line
     if platforms:
         return f"#if {' && '.join(f'!os({p})' for p in platforms)}\n@_exported import {name}\n#endif\n"
     return f"@_exported import {name}\n"
@@ -1469,6 +1493,19 @@ def package_swift():
             "",
         ]
     # windows:end
+    # android:begin
+    if set(NON_ANDROID_TARGETS) & {m[0] for m in umbrella_modules()} and umbrella():
+        lines += [
+            "// Where the umbrella depends on the modules the Android build can't compile: every platform",
+            "// but Android (NON_ANDROID_TARGETS in scripts/modules.py).",
+            "let nonAndroidTargets: Set<String> = [" + ", ".join(f'"{t}"' for t in NON_ANDROID_TARGETS) + "]",
+            "let nonAndroidPlatforms: [Platform] = [",
+            "    .macOS, .macCatalyst, .iOS, .tvOS, .watchOS, .visionOS, .driverKit,",
+            "    .linux, .windows, .wasi, .openbsd,",
+            "]",
+            "",
+        ]
+    # android:end
     lines += [
         "// Typed arrays of their own: as one `Package(...)` expression, a large manifest is too big for",
         "// the type checker.",
@@ -1518,9 +1555,21 @@ def package_swift():
     support_deps_arg = f"dependencies: {spm_deps(TEST_SUPPORT_DEPENDENCIES)}, " if TEST_SUPPORT_DEPENDENCIES else ""
     umbrella_deps = f"[{all_deps}]"
     umbrella_sets = left_out_sets({m[0] for m in umbrella_modules()})
+    # android:begin
+    dependency = "Target.Dependency.target(name: $0)"
+    if set(NON_ANDROID_TARGETS) & {m[0] for m in umbrella_modules()}:
+        dependency = ("Target.Dependency.target(name: $0, condition: nonAndroidTargets.contains($0) "
+                      "? .when(platforms: nonAndroidPlatforms) : nil)")
+    if umbrella_sets:
+        umbrella_deps += ".filter { " + " && ".join(f"!{s}.contains($0)" for s in umbrella_sets) + " }"
+    if umbrella_sets or dependency != "Target.Dependency.target(name: $0)":
+        umbrella_deps += f".map {{ {dependency} }}"
+    # android:end
+    # !android:begin
     if umbrella_sets:
         umbrella_deps += (".filter { " + " && ".join(f"!{s}.contains($0)" for s in umbrella_sets)
                           + " }.map { Target.Dependency.target(name: $0) }")
+    # !android:end
     if umbrella():
         lines += [
             "",
