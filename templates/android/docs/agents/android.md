@@ -16,6 +16,10 @@ it loads (the Swift runtime from the SDK, the NDK's `libc++_shared.so`) into
 Logs go to `.build/android/logs`, and the test report to
 `Android/app/build/reports/androidTests/connected/debug/index.html`. Neither recipe runs under
 `just test`, and no CI job runs them.
+CI's Android job (`.github/workflows/Android.yml`) builds the Swift half alone, on Linux with the <!-- ci:line -->
+SDK, the NDK below (r28c) and `scripts/android.py swift --no-swiftly`: a module that stops compiling for <!-- ci:line -->
+Android fails it. Its pins (the SDK's URL and checksum, the NDK's version and checksum) change with <!-- ci:line -->
+the Swift release. <!-- ci:line -->
 
 ## Installing what it needs (once per Mac)
 

@@ -11,6 +11,9 @@ The fuzz targets build with `SWIFT_TOOLCHAIN`. <!-- fuzz:line -->
 `just wasi-test` builds with `SWIFT_TOOLCHAIN` and its WebAssembly SDK. <!-- wasm:line -->
 The explorer builds with `SWIFT_TOOLCHAIN` and its WebAssembly SDK. <!-- explore:line -->
 The firmware builds with `SWIFT_TOOLCHAIN`'s Embedded Swift. <!-- embedded:line -->
+`just android` builds with `SWIFT_TOOLCHAIN` and its Swift SDK for Android. <!-- android:line -->
+CI's Android job checks that SDK against `ANDROID_SDK_SHA256` in `Android.yml`: set it to the new <!-- android:line --><!-- ci:line -->
+release's checksum (swift.org's install page lists it), or the job fails. <!-- android:line --><!-- ci:line -->
 CI needs a `swift-bazel` image of the new version, published from the project template's <!-- ci:line -->
 `ci-image/build.sh`; with the explorer, `just modules` asks for docc.yml's `WASM_SDK_SHA256`. <!-- ci:line --><!-- explore:line -->
 `ci-image/build.sh`. <!-- ci:line --><!-- !explore:line -->

@@ -88,6 +88,8 @@ the Swift runtime it loads and the NDK's libc++_shared.so into the APK. `just an
 APK; `just android-test` runs the instrumented tests (`Android/app/src/androidTest`) on an
 emulator. Neither runs under `just test`. `docs/agents/android.md` says how to install the SDKs and
 make the emulator.
+CI builds the Swift half alone (`.github/workflows/Android.yml`), on every branch but main; no <!-- ci:line -->
+emulator runs there, so the instrumented tests stay local. <!-- ci:line -->
 <!-- android:end -->
 <!-- windows:begin -->
 Windows builds and tests the package with SwiftPM alone, in `.github/workflows/Windows.yml`, a job

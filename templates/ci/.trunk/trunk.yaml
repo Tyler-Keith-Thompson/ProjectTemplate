@@ -9,3 +9,4 @@ merge:
     - SwiftPM tests
     - Windows / SwiftPM tests # windows:line
     - WASI / SwiftPM tests on WASI # wasm:line
+    - Android / Swift for Android # android:line

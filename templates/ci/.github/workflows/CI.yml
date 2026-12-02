@@ -99,3 +99,10 @@ jobs:
     name: WASI
     uses: ./.github/workflows/WASI.yml
 # wasm:end
+# android:begin
+
+  # The Swift half of the Android app, built with the Swift SDK for Android (Android.yml).
+  android:
+    name: Android
+    uses: ./.github/workflows/Android.yml
+# android:end

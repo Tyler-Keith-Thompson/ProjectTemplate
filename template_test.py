@@ -1081,7 +1081,8 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("--android doesn't apply to the server type", added.stderr)
 
     def android_script(self, directory, libraries):
-        """The rendered scripts/android.py against stand-ins: swiftly, whose build writes `libraries`
+        """The rendered scripts/android.py against stand-ins: swiftly and swift, each noting its call in
+        `directory`/calls, whose build writes `libraries`
         ({name: [what it loads]}) with the app's library among them, an NDK whose llvm-readelf reads
         what each loads from a file beside it, and a Swift SDK holding the rest. Returns the script
         and its environment."""
@@ -1101,9 +1102,11 @@ class TemplateCommandTests(unittest.TestCase):
             (folder / f"{name}.needed").write_text("".join(f"{load}\n" for load in loads))
         (prebuilt / "bin" / "llvm-readelf").write_text(
             "#!/bin/bash\nwhile read -r name; do echo \" 0x01 (NEEDED) Shared library: [$name]\"; done < \"$2.needed\"\n")
-        (bin_directory / "swiftly").write_text(
-            f"#!/bin/bash\ncase \"$*\" in *--show-bin-path*) echo '{products}' ;; *) echo built ;; esac\n")
-        for tool in [prebuilt / "bin" / "llvm-readelf", bin_directory / "swiftly"]:
+        for tool in ["swiftly", "swift"]:
+            (bin_directory / tool).write_text(
+                f"#!/bin/bash\necho {tool} >> '{directory / 'calls'}'\n"
+                f"case \"$*\" in *--show-bin-path*) echo '{products}' ;; *) echo built ;; esac\n")
+        for tool in [prebuilt / "bin" / "llvm-readelf", bin_directory / "swiftly", bin_directory / "swift"]:
             tool.chmod(0o755)
         environment = {**os.environ, "HOME": str(home), "ANDROID_NDK_HOME": str(ndk),
                        "PATH": f"{bin_directory}:{os.environ['PATH']}"}
@@ -1140,6 +1143,56 @@ class TemplateCommandTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1)
         self.assertIn("libFoundationEssentials.so, which the app loads, is in neither", result.stderr)
+
+    def test_the_swift_half_builds_with_the_swift_on_the_path_without_swiftly(self):
+        directory = self.scratch / "android-swift-no-swiftly"
+        script, environment = self.android_script(directory, {
+            f"lib{NAME}Android.so": ["libswiftCore.so"],
+            "libswiftCore.so": [],
+        })
+        output = directory / "jniLibs"
+
+        result = subprocess.run([sys.executable, str(script), "swift", "--no-swiftly", str(output)],
+                                capture_output=True, text=True, env=environment)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(sorted(path.name for path in (output / "arm64-v8a").iterdir()),
+                         sorted([f"lib{NAME}Android.so", "libswiftCore.so"]))
+        self.assertEqual((directory / "calls").read_text().split(), ["swift", "swift"])
+
+    def test_android_with_ci_renders_a_job_building_the_swift_half_that_ci_calls_and_trunk_requires(self):
+        directory = self.render(self.scratch / "android-ci-library", "--library", "--android", "--trunk")
+        modules = (directory / "scripts" / "modules.py").read_text()
+        swift = re.search(r'^SWIFT_TOOLCHAIN = "([^"]*)"$', modules, re.MULTILINE).group(1)
+
+        workflow = (directory / ".github" / "workflows" / "Android.yml").read_text()
+        ci = (directory / ".github" / "workflows" / "CI.yml").read_text()
+
+        # The NDK's Linux build is x86_64 alone, so the job isn't on the arm runners the others use.
+        self.assertIn("    runs-on: ubuntu-26.04\n", workflow)
+        self.assertIn(f"    container: swift:{swift}\n", workflow)
+        self.assertIn(f"/swift-{swift}-RELEASE_android.artifactbundle.tar.gz\n", workflow)
+        self.assertEqual(len(re.search(r"ANDROID_SDK_SHA256: (\w+)", workflow).group(1)), 64)
+        self.assertEqual(len(re.search(r"NDK_SHA256: (\w+)", workflow).group(1)), 64)
+        self.assertIn('echo "$NDK_SHA256  /tmp/ndk.zip" | sha256sum -c -\n', workflow)
+        self.assertIn("setup-android-sdk.sh", workflow)
+        self.assertIn("        run: python3 -u scripts/android.py swift --no-swiftly .build/android/jniLibs\n", workflow)
+        self.assertIn("  android:\n    name: Android\n    uses: ./.github/workflows/Android.yml\n", ci)
+        self.assertIn("    - Android / Swift for Android\n", (directory / ".trunk" / "trunk.yaml").read_text())
+        self.assertIn('    "scripts/android.py",\n', modules)
+        self.assertIn(".github/workflows/Android.yml", (directory / "docs" / "agents" / "android.md").read_text())
+        self.assertIn(".github/workflows/Android.yml", (directory / "AGENTS.md").read_text())
+        self.assertIn("ANDROID_SDK_SHA256", (directory / "docs" / "agents" / "swift-version.md").read_text())
+
+    def test_android_without_ci_renders_no_workflow_and_no_mention_of_one(self):
+        directory = self.render(self.scratch / "android-no-ci-library", "--library", "--android", "--no-ci")
+
+        rendered = tree(directory)
+
+        self.assertFalse([path for path in rendered if path.startswith(".github/")])
+        for path, text in rendered.items():
+            self.assertNotIn(b"Android.yml", text, path)
+            self.assertNotIn(b"ANDROID_SDK_SHA256", text, path)
 
     def test_android_tests_without_a_device_or_the_emulator_say_how_to_make_one(self):
         directory = self.scratch / "android-no-device"
