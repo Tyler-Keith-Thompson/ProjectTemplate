@@ -2896,10 +2896,12 @@ class TemplateCommandTests(unittest.TestCase):
         bin_directory, log = directory / "bin", directory / "log"
         bin_directory.mkdir(parents=True)
         products = rendered / ".build" / "wasm" / "debug"
+        release = rendered / ".build" / "wasm" / "release"
         variable = f"{NAME.upper()}_WASI_TESTS"
         (bin_directory / "swift").write_text(
-            f"#!/bin/bash\necho \"swift $* tests=${{{variable}-unset}}\" >> '{log}'\nmkdir -p '{products}'\n"
-            f"for target in ${{{variable}//,/ }}; do touch \"{products}/$target-test-runner.wasm\"; done\n"
+            f"#!/bin/bash\necho \"swift $* tests=${{{variable}-unset}}\" >> '{log}'\nmkdir -p '{products}' '{release}'\n"
+            f"for target in ${{{variable}//,/ }}; do touch \"{products}/$target-test-runner.wasm\" "
+            f"\"{release}/$target-test-runner.wasm\"; done\n"
             f"while [ $# -gt 0 ]; do if [ \"$1\" = --product ]; then touch \"{products}/$2.wasm\"; fi; shift; done\n")
         (bin_directory / "wasmtime").write_text(
             "#!/bin/bash\n"
@@ -2942,6 +2944,19 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("All passed.\n", result.stdout)
         self.assertNotIn("--product", log)
+
+    def test_wasi_test_release_builds_tests_testable_and_with_mocks_and_debug_adds_neither(self):
+        release, release_log = self.wasi_executables(self.scratch / "wasi-release-mocks", "--targets", "GreetingsTests",
+                                                      "-c", "release")
+        debug, debug_log = self.wasi_executables(self.scratch / "wasi-debug-mocks", "--targets", "GreetingsTests")
+
+        self.assertEqual(release.returncode, 0, release.stdout + release.stderr)
+        self.assertRegex(release_log, r"swift build -c release --build-tests -Xswiftc -enable-testing -Xswiftc -DMOCKING"
+                                      r" .* tests=GreetingsTests\n")
+        self.assertEqual(debug.returncode, 0, debug.stdout + debug.stderr)
+        self.assertRegex(debug_log, r"swift build -c debug --build-tests .* tests=GreetingsTests\n")
+        self.assertNotIn("-DMOCKING", debug_log)
+        self.assertNotIn("-enable-testing", debug_log)
 
     def test_wasi_test_executables_runs_every_row_and_builds_no_test_group(self):
         result, log = self.wasi_executables(self.scratch / "wasi-executables-only", "--executables", "-c", "release")

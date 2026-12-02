@@ -274,8 +274,10 @@ def main():
         group = targets[start:start + args.group_size]
         env[f"{modules.PROJECT.upper()}_WASI_TESTS"] = ",".join(group)
         tag = f"{args.configuration}-{start // args.group_size:02}"
-        # Debug builds are testable already; a release one must be too, for `@testable import`.
-        testable = ["-Xswiftc", "-enable-testing"] if args.configuration == "release" else []
+        # Debug builds are testable and have Mockable's mocks already (MOCKING is defined for debug
+        # alone); a release one needs both, for `@testable import` and the suites' `Mock<Protocol>`s.
+        # Nothing ships from this build, so the mocks cost nothing.
+        testable = ["-Xswiftc", "-enable-testing", "-Xswiftc", "-DMOCKING"] if args.configuration == "release" else []
         if run(swift_build(args, "--build-tests", *testable), env, os.path.join(logs, tag + "-build.log"), args.timeout) != 0:
             print(f"{tag} build FAILED ({', '.join(group)}): see .build/wasm/logs/{tag}-build.log")
             failed.append(tag)
