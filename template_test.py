@@ -1765,6 +1765,49 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn('runner = "//tools/test_host:runner",', build.split("ios_unit_test(\n")[1].split("\n)\n")[0])
         self.assertTrue((directory / "tools" / "apple_simulator" / "test_runner.template.sh").is_file())
 
+    def test_every_xcode_test_bundle_takes_the_runner_that_archives_its_result_bundle(self):
+        directory = self.render(self.scratch / "xcresult-archive", "--library", "--simulator")
+
+        bundle = (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text().split("macos_unit_test(\n")[1].split("\n)\n")[0]
+        tools = (directory / "tools" / "BUILD.bazel").read_text()
+        runner = tools.split("macos_test_runner(\n")[1].split("\n)\n")[0]
+        module = (directory / "MODULE.bazel").read_text()
+        simulator = (directory / "tools" / "apple_simulator" / "test_runner.template.sh").read_text()
+
+        self.assertIn('runner = "//tools:macos_test_runner",', bundle)
+        self.assertIn('post_action = ":archive_result_bundle",', runner)
+        self.assertIn("post_action_determines_exit_code = False,", runner)
+        self.assertIn('tags = ["manual"],', runner)
+        self.assertIn('srcs = ["archive_result_bundle.sh"],', tools)
+        self.assertTrue(os.access(directory / "tools" / "archive_result_bundle.sh", os.X_OK))
+        self.assertIn('\nbazel_dep(name = "rules_shell", version = ', module)
+        self.assertIn('/usr/bin/ditto -c -k --keepParent "$result_bundle" "$result_bundle.zip"', simulator)
+
+    @unittest.skipUnless(sys.platform == "darwin", "ditto is macOS's")
+    def test_the_post_action_leaves_one_archive_in_place_of_the_bundle_and_never_fails(self):
+        directory = self.render(self.scratch / "xcresult-post-action", "--library")
+        script = directory / "tools" / "archive_result_bundle.sh"
+        outputs = self.scratch / "xcresult-outputs"
+        bundle = outputs / "tests.xcresult"
+        (bundle / "Data").mkdir(parents=True)
+        for index in range(50):
+            (bundle / "Data" / f"data.{index}").write_text(f"{index}\n")
+
+        environment = {k: v for k, v in os.environ.items() if k != "TEST_XCRESULT_BUNDLE_PATH"}
+
+        archived = subprocess.run(["bash", str(script)], cwd=outputs, capture_output=True, text=True,
+                                  env={**environment, "TEST_XCRESULT_BUNDLE_PATH": str(bundle)})
+        missing = subprocess.run(["bash", str(script)], cwd=outputs, capture_output=True, text=True,
+                                 env={**environment, "TEST_XCRESULT_BUNDLE_PATH": str(outputs / "absent.xcresult")})
+        unset = subprocess.run(["bash", str(script)], cwd=outputs, capture_output=True, text=True, env=environment)
+
+        self.assertEqual(archived.returncode, 0, archived.stderr)
+        self.assertEqual(sorted(path.name for path in outputs.iterdir()), ["tests.xcresult.zip"])
+        listing = subprocess.run(["unzip", "-Z1", str(outputs / "tests.xcresult.zip")], capture_output=True, text=True,
+                                 check=True).stdout.split()
+        self.assertEqual(len([name for name in listing if name.startswith("tests.xcresult/Data/data.")]), 50)
+        self.assertEqual((missing.returncode, unset.returncode), (0, 0))
+
     def test_tvos_and_visionos_simulator_test_targets_get_their_own_simulator_tests_and_device_builds(self):
         directory = self.render(self.scratch / "tvos-visionos-library", "--library", "--tvos", "--visionos")
         modules = directory / "scripts" / "modules.py"

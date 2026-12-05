@@ -13,10 +13,9 @@ bazel_dep(name = "rules_swift", version = "4.3.0")
 # XCUnit.framework, which Xcode 27.2 no longer ships, into a UI test's runner app, so every UI test
 # on it failed before it ran.
 bazel_dep(name = "rules_apple", version = "5.4.0")
-# simulator:begin
-#| # sh_binary, which Bazel 9 no longer has built in, for the UI tests' runner (tools/ui_test).
-#| bazel_dep(name = "rules_shell", version = "0.6.1")
-# simulator:end
+# sh_binary, which Bazel 9 no longer has built in: the test runners' actions (tools/BUILD.bazel,
+# tools/ui_test).
+bazel_dep(name = "rules_shell", version = "0.6.1")
 # library:begin
 
 # rules_swift reads the modules of the macOS and iOS SDKs alone unless the root module names more,

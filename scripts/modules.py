@@ -2054,10 +2054,12 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
         ")\n\n"
         "# The generated Xcode project: a real .xctest bundle (an MH_BUNDLE), which is what Xcode's test\n"
         "# runner loads. `manual` keeps it out of `bazel test //...`; it runs through xcodebuild, so it\n"
-        "# is only for Xcode. XCTest refuses exit tests in a sandboxed host, hence `no-sandbox`.\n"
+        "# is only for Xcode. XCTest refuses exit tests in a sandboxed host, hence `no-sandbox`. The\n"
+        "# runner leaves the result bundle as one archive, tests.xcresult.zip (tools/BUILD.bazel).\n"
         "macos_unit_test(\n"
         f'    name = "{name}Bundle",\n'
         f'    bundle_name = "{name}",\n'
+        '    runner = "//tools:macos_test_runner",\n'
         f'    size = "{size}",\n'
         f'    minimum_os_version = "{MACOS_MINIMUM}",\n'
         '    tags = ["manual", "no-sandbox"],\n'
