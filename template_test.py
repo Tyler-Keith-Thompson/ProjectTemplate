@@ -3481,8 +3481,88 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertFalse([path for path in rendered if "compilation" in path.lower()], label)
             for path, text in rendered.items():
                 for word in [b"compilation-testing", b"compilation_testing", b"COMPILATION_TESTING",
-                             b"GreetingsCompilationTests", b"compilation:", b"SWIFT_EXEC"]:
+                             b"GreetingsCompilationTests", b"compilation:", b"SWIFT_EXEC",
+                             b"compilation_tests", b"IOS_COMPILATION", b"GreetingsIOSCompilationTests"]:
                     self.assertNotIn(word, text, f"{label}: {path}")
+
+    def test_compilation_renders_an_ios_simulator_compile_time_target_that_bazel_alone_runs_on_macos(self):
+        directory = self.render(self.scratch / "compilation-ios", "--library", "--compilation")
+
+        build = (directory / "Tests" / "GreetingsIOSCompilationTests" / "BUILD.bazel").read_text()
+        manifest = (directory / "Package.swift").read_text()
+        root = (directory / "BUILD.bazel").read_text()
+        packages = (directory / "tools" / "compilation_tests.bzl").read_text()
+        mac_only = ("    target_compatible_with = select({\n"
+                    "        # IOS_COMPILATION_TESTS in scripts/modules.py: the iOS simulator's SDK is Xcode's.\n"
+                    '        "@platforms//os:macos": [],\n'
+                    '        "//conditions:default": ["@platforms//:incompatible"],\n'
+                    "    }),\n")
+
+        self.assertIn(mac_only + "    # Read by //:package_swift_test, which checks Package.swift against the Bazel graph.\n"
+                      '    visibility = ["//:__pkg__"],\n'
+                      "    deps = [\n"
+                      '        "@swiftpkg_swift_compilation_testing//:CompilationTesting",\n'
+                      "    ],\n", build)
+        self.assertIn("swift_compilation_testing_modules(\n"
+                      '    name = "GreetingsIOSCompilationTestsModules",\n'
+                      "    testonly = True,\n"
+                      '    ios_simulator_minimum_os = "18.0",\n'
+                      + mac_only +
+                      "    deps = [\n"
+                      '        "//Sources/Greetings",\n'
+                      "    ],\n"
+                      ")\n", build)
+        self.assertIn("swift_test(\n"
+                      '    name = "GreetingsIOSCompilationTests",\n'
+                      '    data = [":GreetingsIOSCompilationTestsModules"],\n'
+                      "    env = {\n"
+                      '        "IOS_SIMULATOR_TARGET": "arm64-apple-ios18.0-simulator",\n'
+                      "    },\n"
+                      '    size = "small",\n'
+                      '    tags = ["debug-only", "no-sandbox"],\n'
+                      + mac_only, build)
+        self.assertNotIn("GreetingsIOSCompilationTests", manifest)
+        self.assertIn('IOS_COMPILATION_TEST_PACKAGES = [\n    "Tests/GreetingsIOSCompilationTests",\n]\n', packages)
+        self.assertIn('load("//tools:compilation_tests.bzl", "IOS_COMPILATION_TEST_PACKAGES")\n', root)
+        self.assertIn("        if package not in SIMULATOR_TEST_PACKAGES and package not in LIVE_TEST_PACKAGES "
+                      "and package not in IOS_COMPILATION_TEST_PACKAGES\n", root)
+        rule = (directory / "tools" / "compilation_testing.bzl").read_text()
+        self.assertIn('"deps": attr.label_list(providers = [SwiftInfo], cfg = _deps_platform,', rule)
+        self.assertIn('"//command_line_option:ios_minimum_os": attr.ios_simulator_minimum_os,', rule)
+        # The host target is as before.
+        self.assertNotIn("ios_simulator_minimum_os", (directory / "Tests" / "GreetingsCompilationTests" / "BUILD.bazel").read_text())
+
+    def test_an_ios_simulator_compile_time_target_is_refused_in_tables_swiftpm_reads(self):
+        directory = self.render(self.scratch / "compilation-ios-refusals", "--library", "--compilation", "--wasm",
+                                "--windows")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        cases = [
+            (original.replace('NON_WASI_TARGETS = ["GreetingsCompilationTests"]\n',
+                              'NON_WASI_TARGETS = ["GreetingsCompilationTests", "GreetingsIOSCompilationTests"]\n'),
+             "NON_WASI_TARGETS names GreetingsIOSCompilationTests, which is no module, executable or test target Package.swift declares"),
+            (original.replace('NON_WINDOWS_TARGETS = ["GreetingsCompilationTests"]\n',
+                              'NON_WINDOWS_TARGETS = ["GreetingsCompilationTests", "GreetingsIOSCompilationTests"]\n'),
+             "NON_WINDOWS_TARGETS names GreetingsIOSCompilationTests, which is no module, executable or test target Package.swift declares"),
+            (original.replace("\nLIVE_TESTS = []\n", '\nLIVE_TESTS = ["GreetingsIOSCompilationTests"]\n'),
+             "GreetingsIOSCompilationTests compiles its snippets for the iOS simulator, a Bazel-only target that takes no other table"),
+            (original.replace('IOS_COMPILATION_TESTS = ["GreetingsIOSCompilationTests"]\n',
+                              'IOS_COMPILATION_TESTS = ["GreetingsIOSCompilationTests", "GreetingsTests"]\n'),
+             "GreetingsTests is in IOS_COMPILATION_TESTS but doesn't depend on swift-compilation-testing/CompilationTesting"),
+            (original.replace('IOS_COMPILATION_TESTS = ["GreetingsIOSCompilationTests"]\n',
+                              'IOS_COMPILATION_TESTS = ["GreetingsIOSCompilationTests", "Missing"]\n'),
+             "IOS_COMPILATION_TESTS names unknown test target Missing"),
+        ]
+        found = {}
+
+        for text, _ in cases:
+            self.assertNotEqual(text, original)
+            modules.write_text(text)
+            found[text] = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        for text, message in cases:
+            self.assertNotEqual(found[text].returncode, 0, message)
+            self.assertIn(message, found[text].stderr)
 
     def test_compile_time_tests_are_left_out_of_wasi_and_windows_and_refused_in_a_simulator(self):
         directory = self.render(self.scratch / "compilation-refusals", "--library", "--compilation", "--wasm",

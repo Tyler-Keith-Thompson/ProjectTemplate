@@ -19,8 +19,15 @@ original's relative paths lead nowhere. So the copy names each header by its pat
 root, worked out when the copy is made, and `<Module>.build/<that path>` links to the header: the
 same relative path holds wherever the directory is.
 
+With `ios_simulator_minimum_os` set, `deps` are built for the arm64 iOS simulator at that version, so
+a snippet compiled for the simulator (`-target arm64-apple-ios<version>-simulator` against its SDK)
+imports them, UIKit and code under `#if canImport(UIKit)` included. The links go in this package's
+directory alone, so a test target's snippets compile for the host or for the simulator, never both:
+a Mac module of the same name there would shadow the simulator's.
+
 scripts/modules.py generates one, `<Target>Modules`, in the `data` of the swift_test of each test
-target that depends on CompilationTesting (docs/agents/compilation-tests.md).
+target that depends on CompilationTesting, for the simulator when the target is in
+IOS_COMPILATION_TESTS (docs/agents/compilation-tests.md).
 """
 
 load("@rules_swift//swift:providers.bzl", "SwiftInfo")
@@ -90,10 +97,34 @@ def _swift_compilation_testing_modules_impl(ctx):
             files.append(link)
     return [DefaultInfo(files = depset(files), runfiles = ctx.runfiles(files = files))]
 
+# The simulator's platform, which `deps` are built for when the snippets compile for it. The same
+# transition as swift_compile_failure_test's (tools/compile_failure_test.bzl), repeated here rather
+# than shared, since that file is every project's and this one only --compilation's.
+_IOS_SIMULATOR_PLATFORM = str(Label("@build_bazel_apple_support//platforms:ios_sim_arm64"))
+
+def _deps_platform_impl(settings, attr):
+    if attr.ios_simulator_minimum_os:
+        return {
+            "//command_line_option:platforms": [_IOS_SIMULATOR_PLATFORM],
+            "//command_line_option:ios_minimum_os": attr.ios_simulator_minimum_os,
+        }
+    return {
+        "//command_line_option:platforms": settings["//command_line_option:platforms"],
+        "//command_line_option:ios_minimum_os": settings["//command_line_option:ios_minimum_os"],
+    }
+
+# Builds deps for the simulator when the snippets compile for it, else leaves them as they are.
+_deps_platform = transition(
+    implementation = _deps_platform_impl,
+    inputs = ["//command_line_option:platforms", "//command_line_option:ios_minimum_os"],
+    outputs = ["//command_line_option:platforms", "//command_line_option:ios_minimum_os"],
+)
+
 swift_compilation_testing_modules = rule(
     implementation = _swift_compilation_testing_modules_impl,
     doc = "Lays out the swiftmodules, compiler plugins and clang modules `deps` reach in this package's output directory, beside a test binary built here, for swift-compilation-testing to find.",
     attrs = {
-        "deps": attr.label_list(providers = [SwiftInfo], doc = "The modules a snippet may import: the test target's own."),
+        "deps": attr.label_list(providers = [SwiftInfo], cfg = _deps_platform, doc = "The modules a snippet may import: the test target's own."),
+        "ios_simulator_minimum_os": attr.string(doc = "The iOS version the snippets compile for in the arm64 simulator, against `deps` built for it, or empty for the host."),
     },
 )

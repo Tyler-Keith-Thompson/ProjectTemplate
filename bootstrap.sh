@@ -21,7 +21,8 @@
 #   --differential          Differential testing against references: `just diff` (needs uv).
 #   --compilation           Compile-time tests: snippets the compiler must accept, or reject with the
 #                           diagnostics a test pins (pointfreeco/swift-compilation-testing), in
-#                           Tests/GreetingsCompilationTests, under Bazel and SwiftPM.
+#                           Tests/GreetingsCompilationTests, under Bazel and SwiftPM, and for the iOS
+#                           simulator in Tests/GreetingsIOSCompilationTests, under Bazel on a Mac.
 #   --wasm                  Library or embedded: test on wasm32-wasi under wasmtime (a 32-bit
 #                           `Int`), `just wasi-test`; with CI, a job runs it too
 #                           (.github/workflows/WASI.yml, which CI calls).
@@ -90,7 +91,7 @@
 set -euo pipefail
 
 usage() {
-    sed -n '3,80p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '3,81p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit "${1:-1}"
 }
 

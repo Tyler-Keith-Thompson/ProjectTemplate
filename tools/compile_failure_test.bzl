@@ -39,9 +39,9 @@ the deps too), `swiftc` on the PATH elsewhere, as in CI's image. It is a test ra
 action because a build action that must fail can't be cached as an output.
   # compilation:line
 New compile-time tests use swift-compilation-testing (docs/agents/compilation-tests.md), which  # compilation:line
-runs under SwiftPM as well as Bazel and pins every diagnostic. This rule stays for what that  # compilation:line
-package can't check: a fixture type-checked for the iOS simulator (`ios_simulator_minimum_os`),  # compilation:line
-since the package compiles for the host alone, and fixtures written before the package was added.  # compilation:line
+pins every diagnostic, under SwiftPM and Bazel for the host and under Bazel for the iOS simulator  # compilation:line
+(IOS_COMPILATION_TESTS in scripts/modules.py). This rule stays for the fixtures written before the  # compilation:line
+package was added; move one to the package when it next changes.  # compilation:line
 """
 
 load("@rules_swift//swift:providers.bzl", "SwiftInfo")

@@ -4,6 +4,7 @@
 Package.swift, swift/Package.swift, every Sources/*/BUILD.bazel and Tests/*/BUILD.bazel, the
 umbrella module, tools/performance_tests.bzl, tools/executables.bzl, tools/examples.bzl,
 #| tools/ios.bzl (the iOS modules and simulator tests),  # simulator:line
+#| tools/compilation_tests.bzl (the compile-time tests for the iOS simulator),  # compilation:line
 tools/live_tests.bzl, tools/macros.bzl and tools/swift_version.bzl are generated from the tables
 below, so SwiftPM and Bazel cannot drift. Run `just modules` after editing them.
 `//:package_swift_test` fails when Package.swift disagrees with the Bazel graph.
@@ -268,6 +269,16 @@ MOCKING = "mockable/Mockable"
 # can't start. It can't be a simulator test (a simulator can't start the host's swiftc) and, with
 # `--wasm`, must be in NON_WASI_TARGETS (WASI can't start a process).
 COMPILATION_TESTING = "swift-compilation-testing/CompilationTesting"
+
+# Compile-time test targets whose snippets compile for the arm64 iOS simulator at IOS_MINIMUM rather
+# than for the host, by name: their `<Target>Modules` builds what the snippets import for the
+# simulator, so a snippet can import UIKit, code under `#if canImport(UIKit)` and the iOS modules
+# (IOS_MODULES), and their swift_test sets IOS_SIMULATOR_TARGET for the snippets' `-target` flag.
+# SwiftPM can't build modules for the simulator, so such a target is Bazel's alone, on macOS alone:
+# Package.swift leaves it out, its test library depends on CompilationTesting alone, and nothing
+# records its snapshots, which are written by hand (docs/agents/compilation-tests.md).
+IOS_COMPILATION_TESTS = []  # !compilation:line
+#| IOS_COMPILATION_TESTS = ["GreetingsIOSCompilationTests"]  # compilation:line
 # compilation:end
 
 # (name, group, description, dependencies)
@@ -435,6 +446,7 @@ TEST_TARGETS = [
     # mcp:end
     # compilation:begin
     #| ("GreetingsCompilationTests", ["Greetings", "swift-compilation-testing/CompilationTesting"]),
+    #| ("GreetingsIOSCompilationTests", ["Greetings", "swift-compilation-testing/CompilationTesting"]),
     # compilation:end
     # views:begin
     #| ("GreetingsUITests", ["GreetingsUI", "Greetings", "viewinspector/ViewInspector", "swift-snapshot-testing/SnapshotTesting", "xctest-dynamic-overlay/IssueReportingTestSupport"]),
@@ -1076,7 +1088,12 @@ def check():
             f"{name} runs compile-time tests ({COMPILATION_TESTING}), which a simulator can't run: it can't start the host's swiftc"
         assert not any(name in platform[2] for platform in apple_simulator_platforms()), \
             f"{name} runs compile-time tests ({COMPILATION_TESTING}), which a simulator can't run: it can't start the host's swiftc"
-        #| assert name in NON_WASI_TARGETS, f"{name} runs compile-time tests ({COMPILATION_TESTING}), which WASI can't start a compiler for: list it in NON_WASI_TARGETS"  # wasm:line
+        #| assert name in NON_WASI_TARGETS or name in IOS_COMPILATION_TESTS, f"{name} runs compile-time tests ({COMPILATION_TESTING}), which WASI can't start a compiler for: list it in NON_WASI_TARGETS"  # wasm:line
+    for name in IOS_COMPILATION_TESTS:
+        assert name in tests, f"IOS_COMPILATION_TESTS names unknown test target {name}"
+        assert compilation_test(name), f"{name} is in IOS_COMPILATION_TESTS but doesn't depend on {COMPILATION_TESTING}"
+        assert name not in APPLE_ONLY_TESTS + LIVE_TESTS + list(PERFORMANCE_TESTS) + list(TEST_EXECUTABLES) + list(RESOURCES), \
+            f"{name} compiles its snippets for the iOS simulator, a Bazel-only target that takes no other table: leave it out of the rest"
     # compilation:end
     # wasm:begin
     for name, expected in WASI_EXECUTABLES.items():
@@ -1133,6 +1150,8 @@ def simulator_only(name):
     """Whether test target `name` runs in the iOS simulator alone: it depends on an iOS module or a Bazel
     label, so Package.swift leaves it out."""
     deps = dict(TEST_TARGETS)[name]
+    if name in IOS_COMPILATION_TESTS:  # compilation:line
+        return False  # compilation:line
     return any(d in IOS_MODULES or d.startswith("//") for d in deps)
 
 
@@ -1149,15 +1168,31 @@ def compilation_modules_bazel(name, deps):
     # Everything the test target depends on but the plugins it tests (whose modules load them) and
     # the package itself: under SwiftPM a snippet can import any module the build made.
     modules = [d for d in deps if not is_macro(d) and d != COMPILATION_TESTING]
+    ios = name in IOS_COMPILATION_TESTS
     return (
         "# The swiftmodules and compiler plugins the compile-time tests' snippets import, linked beside\n"
         "# the test binary, where swift-compilation-testing looks for them (tools/compilation_testing.bzl).\n"
-        "swift_compilation_testing_modules(\n"
+        + ("# Built for the iOS simulator (IOS_COMPILATION_TESTS in scripts/modules.py).\n" if ios else "")
+        + "swift_compilation_testing_modules(\n"
         f'    name = "{name}Modules",\n'
         "    testonly = True,\n"
-        f"{_bazel_deps(modules)}"
+        + (f'    ios_simulator_minimum_os = "{IOS_MINIMUM}",\n' if ios else "")
+        + ios_compilation_compatible_attr(name)
+        + f"{_bazel_deps(modules)}"
         ")\n\n"
     )
+
+
+def ios_compilation_compatible_attr(name):
+    """The `target_compatible_with` that keeps test target `name`'s targets to macOS when its snippets
+    compile for the iOS simulator (IOS_COMPILATION_TESTS), which needs Xcode's iOS SDK, or nothing."""
+    if name not in IOS_COMPILATION_TESTS:
+        return ""
+    return ('    target_compatible_with = select({\n'
+            "        # IOS_COMPILATION_TESTS in scripts/modules.py: the iOS simulator's SDK is Xcode's.\n"
+            '        "@platforms//os:macos": [],\n'
+            '        "//conditions:default": ["@platforms//:incompatible"],\n'
+            '    }),\n')
 
 
 # compilation:end
@@ -1302,7 +1337,8 @@ def umbrella_modules():
 def package_tests():
     """TEST_TARGETS that Package.swift declares: every one but those run in the simulator alone and
     the live tests (LIVE_TESTS)."""
-    return [t for t in TEST_TARGETS if not simulator_only(t[0]) and t[0] not in LIVE_TESTS]
+    return [t for t in TEST_TARGETS if not simulator_only(t[0]) and t[0] not in LIVE_TESTS]  # !compilation:line
+    #| return [t for t in TEST_TARGETS if not simulator_only(t[0]) and t[0] not in LIVE_TESTS + IOS_COMPILATION_TESTS]  # compilation:line
 
 
 def package_dependencies():
@@ -2056,8 +2092,15 @@ def test_executables_attrs(name):
     data = ", ".join(f'"//Sources/{e}"' for e in executables)
     # !compilation:end
     # compilation:begin
-    # With them, the modules its compile-time tests import (COMPILATION_TESTING).
+    # With them, the modules its compile-time tests import (COMPILATION_TESTING), and for snippets
+    # compiled for the iOS simulator (IOS_COMPILATION_TESTS), the target their flags name. The SDK
+    # can't come this way: Bazel sets SDKROOT to the Mac's for every test, and refuses a second one.
     modules = [f'":{name}Modules"'] if compilation_test(name) else []
+    if name in IOS_COMPILATION_TESTS:
+        return (f"    data = [{', '.join(modules)}],\n"
+                "    env = {\n"
+                f'        "IOS_SIMULATOR_TARGET": "arm64-apple-ios{IOS_MINIMUM}-simulator",\n'
+                "    },\n")
     if not executables:
         return f"    data = [{', '.join(modules)}],\n" if modules else ""
     data = ", ".join([f'"//Sources/{e}"' for e in executables] + modules)
@@ -2095,6 +2138,12 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
                        '        "//conditions:default": ["@platforms//:incompatible"],\n'
                        '    }),\n'
                        if name in APPLE_ONLY_TESTS else "")
+    # compilation:begin
+    # Snippets compiled for the iOS simulator import the modules `<name>Modules` builds for it, so the
+    # test library itself needs none of them (IOS_COMPILATION_TESTS).
+    compatible_attr = compatible_attr or ios_compilation_compatible_attr(name)
+    library_deps = [COMPILATION_TESTING] if name in IOS_COMPILATION_TESTS else deps
+    # compilation:end
     return (
         "swift_library(\n"
         f'    name = "{name}Library",\n'
@@ -2107,9 +2156,11 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
         f'    module_name = "{name}",\n'
         f"{copts_attr(name)}"
         f"{tags_attr}"
+        f"{ios_compilation_compatible_attr(name)}"  # compilation:line
         "    # Read by //:package_swift_test, which checks Package.swift against the Bazel graph.\n"
         '    visibility = ["//:__pkg__"],\n'
-        f"{bazel_deps(deps, testing=True)}"
+        f"{bazel_deps(deps, testing=True)}"  # !compilation:line
+        #| f"{bazel_deps(library_deps, testing=True)}"  # compilation:line
         ")\n\n"
         f"{compilation_modules_bazel(name, deps)}"  # compilation:line
         "# `bazel test` / `just test`: a standalone executable, fast to start and run in Bazel's sandbox.\n"
@@ -2418,6 +2469,18 @@ def live_tests_bzl():
     )
 
 
+# compilation:begin
+def compilation_tests_bzl():
+    packages = "".join(f'    "Tests/{name}",\n' for name in IOS_COMPILATION_TESTS)
+    return (
+        '"""GENERATED by scripts/modules.py (IOS_COMPILATION_TESTS) — edit the list there, then run `just modules`."""\n\n'
+        "# The test packages whose compile-time tests compile for the iOS simulator, which Package.swift\n"
+        "# leaves out: the root BUILD.bazel leaves them out of //:package_swift_test.\n"
+        f"IOS_COMPILATION_TEST_PACKAGES = [\n{packages}]\n"
+    )
+
+
+# compilation:end
 def executables_bzl():
     packages = "".join(f'    "Sources/{e[0]}",\n' for e in EXECUTABLES)
     return (
@@ -2588,6 +2651,7 @@ def main():
     write(os.path.join(ROOT, "tools", "macros.bzl"), macros_bzl())
     write(os.path.join(ROOT, "tools", "performance_tests.bzl"), performance_tests_bzl())
     write(os.path.join(ROOT, "tools", "live_tests.bzl"), live_tests_bzl())
+    #| write(os.path.join(ROOT, "tools", "compilation_tests.bzl"), compilation_tests_bzl())  # compilation:line
     names = [m[0] for m in umbrella_modules()]
     if umbrella():
         directory = os.path.join(ROOT, "Sources", PROJECT)

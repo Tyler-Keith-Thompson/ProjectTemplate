@@ -1,6 +1,7 @@
 # ProjectName: <one line on what the package is>.
 
 load("@rules_xcodeproj//xcodeproj:defs.bzl", "xcodeproj", "xcschemes")
+#| load("//tools:compilation_tests.bzl", "IOS_COMPILATION_TEST_PACKAGES")  # compilation:line
 load("//tools:docc.bzl", "docc_site")
 load("//tools:examples.bzl", "EXAMPLE_PACKAGES")
 load("//tools:executables.bzl", "EXECUTABLE_PACKAGES")
@@ -166,7 +167,9 @@ exports_files(["Package.swift"])  # benchmarks:line
 # Package.swift must name the same targets with the same dependencies as the Bazel graph, so a
 # commit cannot carry regenerated BUILD.bazel files without the manifest (see tools/swiftpm.bzl).
 # Every library under Sources/ and every test library under Tests/, derived from the layout, but
-# the simulator-only and live tests (LIVE_TESTS in scripts/modules.py), which Package.swift leaves out.
+# the simulator-only and live tests (LIVE_TESTS in scripts/modules.py), which Package.swift leaves out.  # !compilation:line
+#| # the simulator-only, live (LIVE_TESTS in scripts/modules.py) and iOS compile-time tests  # compilation:line
+#| # (IOS_COMPILATION_TESTS), which Package.swift leaves out.  # compilation:line
 swiftpm_manifest_test(
     name = "package_swift_test",
     size = "small",
@@ -178,7 +181,8 @@ swiftpm_manifest_test(
     ] + ["//Tests/ProjectNameTestSupport"] + [
         "//" + package + ":" + module + "Library"
         for package in TEST_PACKAGES
-        if package not in SIMULATOR_TEST_PACKAGES and package not in LIVE_TEST_PACKAGES
+        if package not in SIMULATOR_TEST_PACKAGES and package not in LIVE_TEST_PACKAGES  # !compilation:line
+        #| if package not in SIMULATOR_TEST_PACKAGES and package not in LIVE_TEST_PACKAGES and package not in IOS_COMPILATION_TEST_PACKAGES  # compilation:line
         for module in TEST_MODULES[package]
     ],
     # Every library under Sources/ is a product, the umbrella too, but executables, iOS modules,

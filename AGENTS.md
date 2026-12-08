@@ -43,6 +43,7 @@ scripts/mutants/<Module>.py      Planted bugs for `just mutate <Module>` (script
 Fuzz/Sources/Fuzz<Module>/       A libFuzzer target per module, in the separate Fuzz/ package <!-- fuzz:line -->
 Differential/                    The library side of `just diff`; scripts/differential_<area>.py the references <!-- differential:line -->
 Tests/GreetingsCompilationTests/ Compile-time tests: snippets the compiler accepts or rejects, diagnostics pinned inline <!-- compilation:line -->
+Tests/GreetingsIOSCompilationTests/ The same for the iOS simulator, Bazel and macOS alone (IOS_COMPILATION_TESTS) <!-- compilation:line -->
 tools/compilation_testing.bzl    Lays out the modules those snippets import beside the Bazel test binary <!-- compilation:line -->
 Explore/                         The browser explorer: pages running the library as WebAssembly (`just explore`) <!-- explore:line -->
 Examples/                        The example apps, a SwiftPM package of their own; Apps/ExampleApp the Apple apps Bazel builds <!-- examples:line -->
@@ -139,7 +140,7 @@ Every shell command gets a timeout. macOS has no `timeout`; use
 | `just mutate <Module> [--all]` | Mutation testing through Bazel: every planted bug in `scripts/mutants/<Module>.py` must be caught; caught ones stay cached, pinned to their tests in `<Module>.pins.json` <!-- mutation:line --> |
 | `just fuzz [Fuzz<Module>] [-t secs]` | libFuzzer, time-boxed (60 s per target); `just fuzz-regress` replays the seeds and corpus, `just fuzz-repro <target> <file>` a crash <!-- fuzz:line --> |
 | `just diff [--module X] [--cases N] [--seed S]` | Differential tests against pinned reference implementations (through `uv`) <!-- differential:line --> |
-| `just spm-test --filter <Suite>` | Records a new compile-time test's diagnostics into its source; Bazel never records (`docs/agents/compilation-tests.md`) <!-- compilation:line --> |
+| `just spm-test --filter <Suite>` | Records a new compile-time test's diagnostics into its source; Bazel never records, and an iOS simulator one (`IOS_COMPILATION_TESTS`) is written by hand (`docs/agents/compilation-tests.md`) <!-- compilation:line --> |
 | `just wasi-test [-c release] [--targets X,Y \| --executables [A,B]]` | SwiftPM tests on wasm32-wasi under wasmtime: a 32-bit `Int`; `--executables` runs `WASI_EXECUTABLES` alone <!-- wasm:line --> |
 | `just explore` | Build the browser explorer into `Explore/dist` (serve it to try a page); the DocC workflow publishes it at `<pages>/explore/` <!-- explore:line --><!-- ci:line --> |
 | `just explore` | Build the browser explorer into `Explore/dist`; serve it to try a page <!-- explore:line --><!-- !ci:line --> |
