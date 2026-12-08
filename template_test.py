@@ -1176,6 +1176,13 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(len(re.search(r"NDK_SHA256: (\w+)", workflow).group(1)), 64)
         self.assertIn('echo "$NDK_SHA256  /tmp/ndk.zip" | sha256sum -c -\n', workflow)
         self.assertIn("setup-android-sdk.sh", workflow)
+        # A container job's HOME (/github/home) isn't the passwd home SwiftPM installs under, so
+        # $HOME/.swiftpm is linked to it before the SDK is installed.
+        link = ('          SWIFTPM_HOME="$(getent passwd "$(id -u)" | cut -d: -f6)/.swiftpm"\n'
+                '          mkdir -p "$SWIFTPM_HOME"\n'
+                '          [ "$HOME/.swiftpm" -ef "$SWIFTPM_HOME" ] || ln -sfn "$SWIFTPM_HOME" "$HOME/.swiftpm"\n')
+        self.assertIn(link, workflow)
+        self.assertLess(workflow.index(link), workflow.index("swift sdk install"))
         self.assertIn("        run: python3 -u scripts/android.py swift --no-swiftly .build/android/jniLibs\n", workflow)
         self.assertIn("  android:\n    name: Android\n    uses: ./.github/workflows/Android.yml\n", ci)
         self.assertIn("    - Android / Swift for Android\n", (directory / ".trunk" / "trunk.yaml").read_text())
