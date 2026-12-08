@@ -50,5 +50,9 @@ jobs:
           key: swiftpm-windows-${{ runner.arch }}-${{ hashFiles('Package.swift', 'swift/Package.resolved') }}
           restore-keys: |
             swiftpm-windows-${{ runner.arch }}-
+      # The native build system: swift-build, SwiftPM's default, runs a test bundle's Touch task
+      # unordered against the task writing the bundle's Info.plist (TouchTool.swift's FIXME), and
+      # on Windows the touch (copy /b) fails when the file is still open. SwiftPM deprecates native
+      # (it warns); once it's gone, swift-build must have fixed the race first (PT-172).
       - name: Test
-        run: swift test
+        run: swift test --build-system native
