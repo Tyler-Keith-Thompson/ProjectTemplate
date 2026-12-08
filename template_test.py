@@ -1234,6 +1234,8 @@ class TemplateCommandTests(unittest.TestCase):
                       workflow)
         self.assertEqual(workflow.count("      - if: steps.setup-swift.outcome == 'failure'\n"), 2, workflow)
         self.assertIn("        run: swift test\n", workflow)
+        self.assertIn("      - uses: actions/cache@v6\n        with:\n          path: .build/repositories\n", workflow)
+        self.assertNotIn("path: .build\n", workflow)
         self.assertIn("  push:\n    branches:\n      - 'windows-check/**'\n  workflow_dispatch:\n  workflow_call:\n", workflow)
         self.assertIn("      - '!main'\n      - '!windows-check/**'\n", ci)
         self.assertIn("  windows:\n    name: Windows\n    uses: ./.github/workflows/Windows.yml\n", ci)
