@@ -9,7 +9,7 @@ and `templates/` stay behind.
 
 ## Optional pieces
 
-Every optional piece (`benchmarks`, `mutation`, `fuzz`, `differential`, `wasm`, `explore`, `views`, `examples`, `ios`, `watchos`, `tvos`, `visionos`, `android`, `windows`, `apple_simulator`, `apple_docs`, `macos_docs`, `performance`, `library`, `server`, `embedded`, `mcp`, `app`, `fly`, `database`, `litestream`, `swiftui`, `simulator`, `wasi`, `ci`, `trunk`) keeps
+Every optional piece (`benchmarks`, `mutation`, `fuzz`, `differential`, `compilation`, `wasm`, `explore`, `views`, `examples`, `ios`, `watchos`, `tvos`, `visionos`, `android`, `windows`, `apple_simulator`, `apple_docs`, `macos_docs`, `performance`, `library`, `server`, `embedded`, `mcp`, `app`, `fly`, `database`, `litestream`, `swiftui`, `simulator`, `wasi`, `ci`, `trunk`) keeps
 or drops the sections marked for it, in any text file. `litestream` is on with `fly` and `database`
 together, `swiftui` with `app` or `views` (the lint stack and view-test packages they share), `simulator`
 with `app`, `ios` or the `--simulator` option (the test host, `.bazelrc`'s simulator settings and `tools/ios.bzl`), `apple_docs` with a library
@@ -52,6 +52,7 @@ numbering intact.
 | Benchmarks (opt-in) | `Benchmarks/`, `tools/benchmarks.bzl`, `scripts/bench_simulated.py` | Separate package, ordo-one/benchmark, generated from `BENCHMARKS` in `scripts/modules.py`; `BASELINE` entries, committed `main` and `simulated` baselines. Simulated counts are cached Bazel outputs, one `no-sandbox` action per target, so only targets whose inputs changed are measured |
 | Mutation testing (opt-in) | `scripts/mutate.py`, `scripts/mutants/` | Mutant schemata over a scratch SwiftPM copy outside the repository (`~/Library/Caches/<project>-mutation`); `<PROJECT>_MUTANT` picks the live mutant. A spec's simulator test targets run through Bazel in a second copy there, the whole checkout with the schemata applied: one build, then a `bazel test` per mutant the Mac tests let through, the variable passed on through an `env_inherit` the copy adds to each `ios_unit_test`; the copy's Bazel server is shut down at the end |
 | Fuzzing (opt-in) | `Fuzz/`, `scripts/fuzz.py` | libFuzzer through `LLVMFuzzerRunDriver` (each target's `@main` calls `runFuzzer`); swiftly's toolchain, `<PROJECT>_FUZZ_SWIFT` picks its version; corpus in `Fuzz/Corpus/`, crashes in `Fuzz/Crashes/` |
+| Compile-time tests (opt-in) | `templates/compilation/`, `scripts/modules.py` (`COMPILATION_TESTING`) | pointfreeco/swift-compilation-testing. Its rows (the package, `GreetingsCompilationTests`, the WASI and Windows opt-outs) are dormant in the template. A test target that depends on the product gets `<Target>Modules` (`tools/compilation_testing.bzl`): links to the swiftmodules and plugins its deps reach, and copies of their C module maps that name each header by its execution-root path, linked beside them, all beside the test binary (on macOS under bazel-out, on Linux in the runfiles), where the package searches as it does SwiftPM's build directory. Its `swift_test` is `no-sandbox` for the compiler's plugin sandbox. `just spm-test` sets `SWIFT_EXEC`. `tools/compile_failure_test.bzl` stays for simulator fixtures |
 | Differential testing (opt-in) | `Differential/`, `scripts/differential*.py` | `DIFFERENTIAL_DEPENDENCIES` in `scripts/modules.py` writes the package's BUILD.bazel and Package.swift; areas are discovered by file name |
 | WebAssembly tests (opt-in) | `scripts/wasi_test.py`, `scripts/modules.py` | The generated `Package.swift` reads `<PROJECT>_WASI_TESTS` (marked `wasm` in the generator); builds in `.build/wasm`. `NON_WASI_PACKAGES` (marked `wasi`: with `--wasm` or `--explore`, any type that takes them) links a package's products on every platform but WASI |
 | Browser explorer (opt-in) | `Explore/`, `docc.yml` | ElementaryUI and JavaScriptKit (PackageToJS); the workflow job is dormant (`#|`) in the template, so only `--explore` projects run it |
@@ -108,6 +109,7 @@ The template repository runs no CI, so these local checks are all that stands be
 | Server | `just spm`, `just load` |
 | Fuzzing | `just fuzz -t 30`, `just fuzz-regress` |
 | Differential | `just diff` |
+| Compile-time tests | `just spm-test` and `just test`, on the Mac and in the CI image (`bazel test //...` and `swift test` there); after a change to `tools/compilation_testing.bzl`, add a `MACROS` row and DependencyInjection (a C module) to `GreetingsCompilationTests`, with a snippet using each |
 | WebAssembly | `just wasi-test` |
 | Explorer | `just explore` |
 | Embedded | `just firmware` |

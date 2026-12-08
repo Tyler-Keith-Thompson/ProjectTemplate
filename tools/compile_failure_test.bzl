@@ -37,6 +37,11 @@ BUILD.bazel leaves out of the test bundles by name and no Package.swift target h
 The compiler is the host's: `xcrun swiftc` on macOS (the Xcode that xcode-select names, which builds
 the deps too), `swiftc` on the PATH elsewhere, as in CI's image. It is a test rather than a build
 action because a build action that must fail can't be cached as an output.
+  # compilation:line
+New compile-time tests use swift-compilation-testing (docs/agents/compilation-tests.md), which  # compilation:line
+runs under SwiftPM as well as Bazel and pins every diagnostic. This rule stays for what that  # compilation:line
+package can't check: a fixture type-checked for the iOS simulator (`ios_simulator_minimum_os`),  # compilation:line
+since the package compiles for the host alone, and fixtures written before the package was added.  # compilation:line
 """
 
 load("@rules_swift//swift:providers.bzl", "SwiftInfo")

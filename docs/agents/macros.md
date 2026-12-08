@@ -33,6 +33,8 @@ fixture names only the modules it imports.
 A fixture that uses code under `#if canImport(UIKit)` (a macro whose protocol refines a UIKit one)
 sets `ios_simulator_minimum_os` (`"18.0"`): it type-checks for the arm64 iOS simulator, against
 deps built for it, and takes `target_compatible_with = ["@platforms//os:macos"]`.
+A macro's diagnostic on the host is a compile-time test instead (`docs/agents/compilation-tests.md`), <!-- compilation:line -->
+which runs under SwiftPM as well as Bazel; the rule stays for fixtures checked for the simulator. <!-- compilation:line -->
 Expansion code that several plugins share (the package's own and adopters' `.macro` targets)
 lives in a library module in `MODULES` that the plugins list among their dependencies; it keeps
 its product, so adopters' plugins can depend on it. It runs inside the compiler (SwiftPM builds it

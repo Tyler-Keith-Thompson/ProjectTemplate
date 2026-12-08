@@ -22,13 +22,13 @@
       renders the throwing error convention, and how to keep trap and `checked:` spellings.
 
   ./template.py stamp PROJECT [--type library|server|embedded|mcp|app] [--benchmarks] [--mutation] [--fuzz]
-                              [--differential] [--wasm] [--explore] [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance]
+                              [--differential] [--compilation] [--wasm] [--explore] [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance]
                               [--fly] [--database] [--no-ci]
                               [--trunk] [--name NAME] [--commit REVISION]
       Record that PROJECT matches the template at REVISION (default HEAD) with these options, for a
       project made before bootstrap.sh wrote stamps. Later updates merge only what changed after it.
 
-  ./template.py add PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--wasm] [--explore]
+  ./template.py add PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--compilation] [--wasm] [--explore]
                             [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance] [--fly] [--database] [--ci] [--trunk]
       Turn options on in a project made without them. The template is rendered at the stamped commit
       with the stamp's options and again with the new ones added, and every file that differs is
@@ -37,7 +37,7 @@
       that doesn't apply to the project's type. Nothing is committed; PROJECT must have no
       uncommitted changes.
 
-  ./template.py remove PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--wasm] [--explore]
+  ./template.py remove PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--compilation] [--wasm] [--explore]
                                [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance] [--fly] [--database] [--ci]
                                [--trunk]
       Turn options off, the mirror of `add`. The template is rendered at the stamped commit with the
@@ -99,7 +99,7 @@ def write_stamp(project, stamp):
     (project / STAMP).write_text(json.dumps(stamp, indent=2) + "\n")
 
 
-FEATURES = ("benchmarks", "mutation", "fuzz", "differential", "wasm", "explore", "views", "examples", "ios", "simulator", "watchos", "tvos", "visionos", "android", "windows", "performance", "fly", "database", "ci", "trunk")
+FEATURES = ("benchmarks", "mutation", "fuzz", "differential", "compilation", "wasm", "explore", "views", "examples", "ios", "simulator", "watchos", "tvos", "visionos", "android", "windows", "performance", "fly", "database", "ci", "trunk")
 # Options on unless the stamp says otherwise: a stamp from before the option had it.
 ON_BY_DEFAULT = ("ci",)
 
@@ -140,6 +140,7 @@ SIGNATURES = {
     "mutation": "scripts/mutate.py",
     "fuzz": "Fuzz/Package.swift",
     "differential": "Differential/Package.swift",
+    "compilation": "tools/compilation_testing.bzl",
     "wasm": "scripts/wasi_test.py",
     "explore": "Explore/build.sh",
     # The app type renders the same lint, but views applies only to libraries.
@@ -815,6 +816,7 @@ def stamp_command(arguments):
         "mutation": arguments.mutation,
         "fuzz": arguments.fuzz,
         "differential": arguments.differential,
+        "compilation": arguments.compilation,
         "wasm": arguments.wasm,
         "explore": arguments.explore,
         "views": arguments.views,

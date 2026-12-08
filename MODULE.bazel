@@ -83,6 +83,9 @@ use_repo(
     #| "swiftpkg_swift_clocks",
     #| "swiftpkg_swift_concurrency_extras",
     # app:end
+    # compilation:begin
+    #| "swiftpkg_swift_compilation_testing",
+    # compilation:end
     # swiftui:begin
     #| "swiftpkg_swift_snapshot_testing",
     #| "swiftpkg_viewinspector",

@@ -3435,6 +3435,125 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         self.assertNotIn("Greetings", usage)
 
+    def test_compilation_renders_a_compile_time_test_target_that_bazel_and_swiftpm_build(self):
+        directory = self.render(self.scratch / "compilation-library", "--library", "--compilation")
+
+        build = (directory / "Tests" / "GreetingsCompilationTests" / "BUILD.bazel").read_text()
+        manifest = (directory / "Package.swift").read_text()
+        module = (directory / "MODULE.bazel").read_text()
+        justfile = (directory / "justfile").read_text()
+
+        self.assertIn('load("//tools:compilation_testing.bzl", "swift_compilation_testing_modules")\n'
+                      'load("//tools:swift_rules.bzl", "swift_library", "swift_test")\n', build)
+        self.assertIn("swift_compilation_testing_modules(\n"
+                      '    name = "GreetingsCompilationTestsModules",\n'
+                      "    testonly = True,\n"
+                      "    deps = [\n"
+                      '        "//Sources/Greetings",\n'
+                      "    ],\n"
+                      ")\n", build)
+        self.assertIn("swift_test(\n"
+                      '    name = "GreetingsCompilationTests",\n'
+                      '    data = [":GreetingsCompilationTestsModules"],\n'
+                      '    size = "small",\n'
+                      '    tags = ["debug-only", "no-sandbox"],\n', build)
+        self.assertIn('.package(url: "https://github.com/pointfreeco/swift-compilation-testing", .upToNextMinor(from: "0.1.0")),\n',
+                      manifest)
+        self.assertIn('.testTarget(name: "GreetingsCompilationTests", dependencies: ["Greetings", '
+                      '.product(name: "CompilationTesting", package: "swift-compilation-testing")]', manifest)
+        self.assertIn('    "swiftpkg_swift_compilation_testing",\n', module)
+        self.assertIn('    SWIFT_EXEC="${SWIFT_EXEC:-$(env -u TOOLCHAINS xcrun --toolchain default -f swiftc)}" '
+                      "{{SWIFT}} test {{args}}\n", justfile)
+        for path in ["tools/compilation_testing.bzl", "docs/agents/compilation-tests.md",
+                     "Tests/GreetingsCompilationTests/GreetingCompilationTests.swift"]:
+            self.assertTrue((directory / path).is_file(), path)
+        # GreetingsTests, which doesn't depend on the package, is as before.
+        self.assertNotIn("Modules", (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text())
+
+    def test_a_render_without_compilation_names_none_of_it(self):
+        for label, flags in [("no-compilation-library", ["--library", "--wasm", "--windows"]),
+                             ("no-compilation-server", ["--server"]),
+                             ("no-compilation-app", ["--app"])]:
+            directory = self.render(self.scratch / label, *flags)
+
+            rendered = tree(directory)
+
+            self.assertFalse([path for path in rendered if "compilation" in path.lower()], label)
+            for path, text in rendered.items():
+                for word in [b"compilation-testing", b"compilation_testing", b"COMPILATION_TESTING",
+                             b"GreetingsCompilationTests", b"compilation:", b"SWIFT_EXEC"]:
+                    self.assertNotIn(word, text, f"{label}: {path}")
+
+    def test_compile_time_tests_are_left_out_of_wasi_and_windows_and_refused_in_a_simulator(self):
+        directory = self.render(self.scratch / "compilation-refusals", "--library", "--compilation", "--wasm",
+                                "--windows", "--simulator")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        cases = [
+            (original.replace('NON_WASI_TARGETS = ["GreetingsCompilationTests"]\n', "NON_WASI_TARGETS = []\n"),
+             "GreetingsCompilationTests runs compile-time tests (swift-compilation-testing/CompilationTesting), "
+             "which WASI can't start a compiler for: list it in NON_WASI_TARGETS"),
+            (original.replace("\nSIMULATOR_TESTS = []\n", '\nSIMULATOR_TESTS = ["GreetingsCompilationTests"]\n'),
+             "GreetingsCompilationTests runs compile-time tests (swift-compilation-testing/CompilationTesting), "
+             "which a simulator can't run"),
+        ]
+        found = {}
+
+        for text, _ in cases:
+            modules.write_text(text)
+            found[text] = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertIn('NON_WASI_TARGETS = ["GreetingsCompilationTests"]\n', original)
+        self.assertIn('NON_WINDOWS_TARGETS = ["GreetingsCompilationTests"]\n', original)
+        for text, message in cases:
+            self.assertNotEqual(found[text].returncode, 0, message)
+            self.assertIn(message, found[text].stderr)
+
+    def test_the_compile_time_tests_modules_name_a_module_maps_headers_from_the_execution_root(self):
+        directory = self.render(self.scratch / "compilation-module-map", "--library", "--compilation")
+        rule = (directory / "tools" / "compilation_testing.bzl").read_text()
+        command = re.search(r'_REROOT = """(.*?)"""', rule, re.S).group(1).replace("\\\\", "\\")
+        # The execution root: a module map as rules_swift_package_manager generates one, its headers
+        # relative to its own place under bazel-out, and the headers' directories.
+        root = directory / "execroot"
+        original = root / "bazel-out" / "cfg" / "bin" / "external" / "dep" / "C.modulemap_dir" / "module.modulemap"
+        original.parent.mkdir(parents=True)
+        original.write_text('module C {\n    header "../../../../../../external/dep/Include/C.h"\n'
+                            '    private header "../../../../../../external/dep/Include/C_private.h"\n'
+                            '    umbrella "../../../../../../external/dep/Include/Umbrella"\n'
+                            '    header "/usr/include/stdio.h"\n    link "c"\n}')
+        (root / "external" / "dep" / "Include" / "Umbrella").mkdir(parents=True)
+        copy = root / "bazel-out" / "cfg" / "bin" / "Tests" / "XTests" / "C.build" / "module.modulemap"
+        copy.parent.mkdir(parents=True)
+
+        result = subprocess.run(["sh", "-c", command, "sh", "bazel-out/cfg/bin/external/dep/C.modulemap_dir/module.modulemap",
+                                 "bazel-out/cfg/bin/Tests/XTests/C.build/module.modulemap"],
+                                cwd=root, capture_output=True, text=True)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(copy.read_text(),
+                         'module C {\n    header "external/dep/Include/C.h"\n'
+                         '    private header "external/dep/Include/C_private.h"\n'
+                         '    umbrella "external/dep/Include/Umbrella"\n'
+                         '    header "/usr/include/stdio.h"\n    link "c"\n}\n')
+
+    def test_add_compilation_to_a_library_gives_a_fresh_render_with_it_plus_the_project_edits(self):
+        project = self.project("add-compilation", {}, "--library")
+        self.own_edits(project)
+        expected = self.render(self.scratch / "expected-compilation", "--library", "--compilation")
+        agents = expected / "AGENTS.md"
+        agents.write_text(agents.read_text().replace(PLACEHOLDER, DESCRIPTION))
+        (expected / "Sources" / "Greetings" / "Farewell.swift").write_text("public let farewell = \"Goodbye\"\n")
+
+        result = self.template_py("add", str(project), "--compilation")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        actual, wanted = tree(project), tree(expected)
+        self.assertEqual(sorted(actual), sorted(wanted))
+        for path in sorted(wanted):
+            self.assertEqual(actual[path], wanted[path], path)
+        self.assertTrue(json.loads((project / ".template.json").read_text())["compilation"])
+
     def test_a_compile_failure_test_finds_a_generated_module_maps_headers_relative_to_the_execution_root(self):
         directory = self.render(self.scratch / "compile-failure-clang", "--library")
         rule = (directory / "tools" / "compile_failure_test.bzl").read_text()

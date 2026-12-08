@@ -160,9 +160,14 @@ resolve:
 spm:
     {{SWIFT}} build
 
+# compilation:begin
+#| # The compile-time tests type-check with the swiftc SWIFT_EXEC names, else the first on PATH,
+#| # which swiftly's can shadow: name the one that builds the tests.
+# compilation:end
 [doc('Run the tests via SwiftPM')]
 spm-test *args="":
-    {{SWIFT}} test {{args}}
+    {{SWIFT}} test {{args}}  # !compilation:line
+    #| SWIFT_EXEC="${SWIFT_EXEC:-$(env -u TOOLCHAINS xcrun --toolchain default -f swiftc)}" {{SWIFT}} test {{args}}  # compilation:line
 
 [doc('Verify both build systems agree — run before pushing')]
 verify: test spm-test

@@ -42,6 +42,8 @@ scripts/modules.py               The module graph
 scripts/mutants/<Module>.py      Planted bugs for `just mutate <Module>` (scripts/mutate.py) <!-- mutation:line -->
 Fuzz/Sources/Fuzz<Module>/       A libFuzzer target per module, in the separate Fuzz/ package <!-- fuzz:line -->
 Differential/                    The library side of `just diff`; scripts/differential_<area>.py the references <!-- differential:line -->
+Tests/GreetingsCompilationTests/ Compile-time tests: snippets the compiler accepts or rejects, diagnostics pinned inline <!-- compilation:line -->
+tools/compilation_testing.bzl    Lays out the modules those snippets import beside the Bazel test binary <!-- compilation:line -->
 Explore/                         The browser explorer: pages running the library as WebAssembly (`just explore`) <!-- explore:line -->
 Examples/                        The example apps, a SwiftPM package of their own; Apps/ExampleApp the Apple apps Bazel builds <!-- examples:line -->
 Android/                         The Android app: a Gradle and Kotlin shell; Swift/ the library's JNI side, a SwiftPM package <!-- android:line -->
@@ -120,6 +122,7 @@ Before a change to the graph, read its how-to in `docs/agents/`:
 - `generated-sources.md`: Swift sources generated at build time.
 - `macros.md`: macros and their compiler plugins, which a compile-failure fixture loads from its deps.
 - `plugins.md`: SwiftPM command plugins.
+- `compilation-tests.md`: compile-time tests, snippets checked against the compiler's diagnostics. <!-- compilation:line -->
 - `swift-version.md`: raising the Swift floor.
 
 ## Commands
@@ -136,6 +139,7 @@ Every shell command gets a timeout. macOS has no `timeout`; use
 | `just mutate <Module> [--all]` | Mutation testing through Bazel: every planted bug in `scripts/mutants/<Module>.py` must be caught; caught ones stay cached, pinned to their tests in `<Module>.pins.json` <!-- mutation:line --> |
 | `just fuzz [Fuzz<Module>] [-t secs]` | libFuzzer, time-boxed (60 s per target); `just fuzz-regress` replays the seeds and corpus, `just fuzz-repro <target> <file>` a crash <!-- fuzz:line --> |
 | `just diff [--module X] [--cases N] [--seed S]` | Differential tests against pinned reference implementations (through `uv`) <!-- differential:line --> |
+| `just spm-test --filter <Suite>` | Records a new compile-time test's diagnostics into its source; Bazel never records (`docs/agents/compilation-tests.md`) <!-- compilation:line --> |
 | `just wasi-test [-c release] [--targets X,Y \| --executables [A,B]]` | SwiftPM tests on wasm32-wasi under wasmtime: a 32-bit `Int`; `--executables` runs `WASI_EXECUTABLES` alone <!-- wasm:line --> |
 | `just explore` | Build the browser explorer into `Explore/dist` (serve it to try a page); the DocC workflow publishes it at `<pages>/explore/` <!-- explore:line --><!-- ci:line --> |
 | `just explore` | Build the browser explorer into `Explore/dist`; serve it to try a page <!-- explore:line --><!-- !ci:line --> |
@@ -528,6 +532,7 @@ Watch for these:
 | `scripts/modules.py` | `just modules`, `just test` (which runs `//:package_swift_test`), `just spm` |
 | A fuzzed module | `just fuzz-regress` <!-- fuzz:line --> |
 | A module in `DIFFERENTIAL_DEPENDENCIES` | `just diff --module <Module>` <!-- differential:line --> |
+| Public API a compile-time test's snippets use, or the Swift version | `just spm-test`, then `just test`; re-record a changed diagnostic and review it (`docs/agents/compilation-tests.md`) <!-- compilation:line --> |
 | A module in `FIRMWARE_MODULES`, or `Firmware/` | `just firmware` (needs ESP-IDF; say so when it isn't installed) <!-- embedded:line --> |
 | `Sources/ProjectNameMCP`, or anything that writes to standard output | `just install`, then `claude mcp list` shows it connected <!-- mcp:line --> |
 | A view, or anything a view draws with | `just test` (lint, view and snapshot tests); `just record-snapshots` if it should look different, then review the images <!-- app:line --> |

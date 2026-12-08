@@ -76,6 +76,11 @@ PACKAGES = [
     #| # Patch releases only: its 0.x minor releases change the install API.
     #| ("debugdrawer", "https://github.com/Tyler-Keith-Thompson/DebugDrawer", "minor:0.1.3"),
     # app:end
+    # compilation:begin
+    #| # Tests only: snippets the compiler must accept, or reject with the diagnostics a test pins
+    #| # (COMPILATION_TESTING below). Patch releases only: its 0.x minor releases may change the API.
+    #| ("swift-compilation-testing", "https://github.com/pointfreeco/swift-compilation-testing", "minor:0.1.0"),
+    # compilation:end
     # swiftui:begin
     #| # View tests only: view inspection, snapshots, and the issue reporting snapshot failures go
     #| # through (IssueReportingTestSupport routes it to Swift Testing).
@@ -114,7 +119,8 @@ NON_WASI_PACKAGES = []
 # performance tests, the umbrella doesn't import them on WASI, and scripts/wasi_test.py runs none of
 # their tests. Anything that depends on one must be listed too. Bazel never builds for WASI, so this
 # changes no BUILD.bazel.
-NON_WASI_TARGETS = []
+NON_WASI_TARGETS = []  # !compilation:line
+#| NON_WASI_TARGETS = ["GreetingsCompilationTests"]  # compilation:line
 
 # wasm:end
 # windows:begin
@@ -130,7 +136,8 @@ NON_WINDOWS_PACKAGES = []
 # Modules, executables and test targets Windows doesn't build, by name: on Windows, Package.swift
 # leaves them out with their products and performance tests, and the umbrella doesn't import them.
 # Anything that depends on one must be listed too.
-NON_WINDOWS_TARGETS = []
+NON_WINDOWS_TARGETS = []  # !compilation:line
+#| NON_WINDOWS_TARGETS = ["GreetingsCompilationTests"]  # compilation:line
 
 # windows:end
 # android:begin
@@ -250,6 +257,18 @@ UPCOMING_FEATURES = {}
 # --compilation_mode=dbg), so `@Mockable` emits Mock<Protocol> types for tests and release
 # builds carry none.
 MOCKING = "mockable/Mockable"
+# compilation:begin
+
+# The product whose `assertCompilation` type-checks a snippet of Swift with the host's swiftc and
+# pins what the compiler reports (pointfreeco/swift-compilation-testing;
+# docs/agents/compilation-tests.md). A test target that depends on it gets `<Target>Modules`
+# (tools/compilation_testing.bzl) in its swift_test's `data`, which lays out the swiftmodules and
+# compiler plugins its snippets import beside the test binary, where the package looks for them, and
+# the swift_test runs outside Bazel's sandbox, inside which the compiler's own sandbox for plugins
+# can't start. It can't be a simulator test (a simulator can't start the host's swiftc) and, with
+# `--wasm`, must be in NON_WASI_TARGETS (WASI can't start a process).
+COMPILATION_TESTING = "swift-compilation-testing/CompilationTesting"
+# compilation:end
 
 # (name, group, description, dependencies)
 MODULES = [
@@ -414,6 +433,9 @@ TEST_TARGETS = [
     # mcp:begin
     #| ("ToolsTests", ["Tools", "swift-sdk/MCP"]),
     # mcp:end
+    # compilation:begin
+    #| ("GreetingsCompilationTests", ["Greetings", "swift-compilation-testing/CompilationTesting"]),
+    # compilation:end
     # views:begin
     #| ("GreetingsUITests", ["GreetingsUI", "Greetings", "viewinspector/ViewInspector", "swift-snapshot-testing/SnapshotTesting", "xctest-dynamic-overlay/IssueReportingTestSupport"]),
     # views:end
@@ -1048,6 +1070,14 @@ def check():
         assert not simulator_only(name), f"{name} runs in the simulator alone, which can't start {', '.join(launched)}"
         for e in launched:
             assert e in executables, f"TEST_EXECUTABLES gives {name} the unknown executable {e}"
+    # compilation:begin
+    for name in filter(compilation_test, tests):
+        assert not simulator_test(name), \
+            f"{name} runs compile-time tests ({COMPILATION_TESTING}), which a simulator can't run: it can't start the host's swiftc"
+        assert not any(name in platform[2] for platform in apple_simulator_platforms()), \
+            f"{name} runs compile-time tests ({COMPILATION_TESTING}), which a simulator can't run: it can't start the host's swiftc"
+        #| assert name in NON_WASI_TARGETS, f"{name} runs compile-time tests ({COMPILATION_TESTING}), which WASI can't start a compiler for: list it in NON_WASI_TARGETS"  # wasm:line
+    # compilation:end
     # wasm:begin
     for name, expected in WASI_EXECUTABLES.items():
         assert name in executables, f"WASI_EXECUTABLES names unknown executable {name}"
@@ -1106,6 +1136,31 @@ def simulator_only(name):
     return any(d in IOS_MODULES or d.startswith("//") for d in deps)
 
 
+# compilation:begin
+def compilation_test(name):
+    """Whether test target `name` runs compile-time tests (COMPILATION_TESTING)."""
+    return COMPILATION_TESTING in dict(TEST_TARGETS).get(name, [])
+
+
+def compilation_modules_bazel(name, deps):
+    """The `<name>Modules` target that lays out what test target `name`'s snippets import, or nothing."""
+    if not compilation_test(name):
+        return ""
+    # Everything the test target depends on but the plugins it tests (whose modules load them) and
+    # the package itself: under SwiftPM a snippet can import any module the build made.
+    modules = [d for d in deps if not is_macro(d) and d != COMPILATION_TESTING]
+    return (
+        "# The swiftmodules and compiler plugins the compile-time tests' snippets import, linked beside\n"
+        "# the test binary, where swift-compilation-testing looks for them (tools/compilation_testing.bzl).\n"
+        "swift_compilation_testing_modules(\n"
+        f'    name = "{name}Modules",\n'
+        "    testonly = True,\n"
+        f"{_bazel_deps(modules)}"
+        ")\n\n"
+    )
+
+
+# compilation:end
 def simulator_test(name):
     """Whether test target `name` runs in the iOS simulator: alone, or on the Mac too (SIMULATOR_TESTS)."""
     return name in SIMULATOR_TESTS or simulator_only(name)
@@ -1995,9 +2050,18 @@ def test_executables_attrs(name):
     """The `data` and `env` lines that hand test target `name`'s swift_test the executables it runs
     (TEST_EXECUTABLES), each found through a variable of its name, or nothing."""
     executables = TEST_EXECUTABLES.get(name)
+    # !compilation:begin
     if not executables:
         return ""
     data = ", ".join(f'"//Sources/{e}"' for e in executables)
+    # !compilation:end
+    # compilation:begin
+    # With them, the modules its compile-time tests import (COMPILATION_TESTING).
+    modules = [f'":{name}Modules"'] if compilation_test(name) else []
+    if not executables:
+        return f"    data = [{', '.join(modules)}],\n" if modules else ""
+    data = ", ".join([f'"//Sources/{e}"' for e in executables] + modules)
+    # compilation:end
     env = "".join(f'        "{e}": "$(rootpath //Sources/{e})",\n' for e in executables)
     return f"    data = [{data}],\n    env = {{\n{env}    }},\n"
 
@@ -2011,6 +2075,11 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
     tags_attr = f"    tags = {tags},\n".replace("'", '"') if tags else ""
     # A live test's runner alone carries LIVE_TEST_TAGS: its library still builds with `//...`.
     test_tags = tags + (LIVE_TEST_TAGS if name in LIVE_TESTS else [])
+    # compilation:begin
+    # On macOS the compiler runs a macro's plugin in a sandbox of its own, which can't start inside
+    # Bazel's, and swift-compilation-testing passes the compiler no flag to turn it off.
+    test_tags += ["no-sandbox"] if compilation_test(name) else []
+    # compilation:end
     test_tags_attr = f"    tags = {test_tags},\n".replace("'", '"') if test_tags else ""
     # SnapshotTesting finds a reference beside the test file through #filePath, which Bazel makes
     # relative to the workspace, and a test runs from its runfiles: so the references go in them.
@@ -2042,6 +2111,7 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
         '    visibility = ["//:__pkg__"],\n'
         f"{bazel_deps(deps, testing=True)}"
         ")\n\n"
+        f"{compilation_modules_bazel(name, deps)}"  # compilation:line
         "# `bazel test` / `just test`: a standalone executable, fast to start and run in Bazel's sandbox.\n"
         "swift_test(\n"
         f'    name = "{name}",\n'
@@ -2298,6 +2368,7 @@ def test_build_bazel(name, deps):
         + "".join(f'load("@rules_apple//apple:{p[0]}.bzl", "{p[0]}_unit_test")\n' for p in sorted(platforms))
         + generated_load
         + resources_load
+        + ('load("//tools:compilation_testing.bzl", "swift_compilation_testing_modules")\n' if compilation_test(name) else "")  # compilation:line
         + 'load("//tools:swift_rules.bzl", "swift_library", "swift_test")\n'
         + ('load("//tools/apple_simulator:device_build_test.bzl", "apple_device_build_test")\n' if platforms else "")
         + "\n"
