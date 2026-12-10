@@ -157,6 +157,7 @@ Every tool returns a JSON object, as structured content and again as text. A fai
 result, `{"error": "<reason>"}`, that repeats no part of the request.
 
 <!-- mcp:end -->
+<!-- !blank:begin -->
 
 ## Modules
 
@@ -201,6 +202,17 @@ Bazel is the development build; SwiftPM is the published package. Both are gener
 
 `AGENTS.md` describes the layout, the workflow and the house rules; `docs/agents/` holds its
 step-by-step how-tos.
+<!-- !blank:end -->
+<!-- blank:begin -->
+
+## Development
+
+<How to build, run and test the project.>
+
+`AGENTS.md` holds the rules coding agents follow here. `just template-update` merges later changes
+from the project template into the agent setup (`.claude/`, `tools/load-gate`,
+`scripts/building_blocks.py`) and `AGENTS.md`.
+<!-- blank:end -->
 
 ## License
 

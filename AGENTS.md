@@ -1,11 +1,38 @@
 # ProjectName: notes for coding agents
 
+<!-- !blank:begin -->
 <One paragraph: what ProjectName is, what it optimizes for, who uses it.> Swift 6.4 (minimum).
 Bazel is the development build; SwiftPM is the published package. `README.md` is the user-facing
 overview.
+<!-- !blank:end -->
+<!-- blank:begin -->
+<One paragraph: what ProjectName is, what it is built with, who uses it.> `README.md` is the
+user-facing overview.
+<!-- blank:end -->
 
 This file came from a project template. Sections marked *default* describe how the owner likes
 every project built; delete a rule only when it cannot apply here, and say so in the commit.
+<!-- blank:begin -->
+
+## Making decisions (*default*)
+
+Decide, don't ask. Names, API shape, where code lives, which of several reasonable designs to use,
+and how much to expose are yours to decide. Pick the option you'd recommend, note the choice and
+the alternatives you rejected in one line (in the commit message or your report), and carry on.
+Stop and ask only for a change of scope or priority, something destructive outside the repository
+(deleting data, force-pushing, rewriting published history), or a contradiction with what the
+owner has already decided.
+
+## Layout
+
+```
+.claude/settings.json            Claude Code's settings: no attribution, and the hooks below
+scripts/building_blocks.py       The SessionStart hook that lists the owner's libraries
+tools/load-gate                  The PreToolUse hook that holds builds while the machine is busy
+.template.json                   The project template's commit this project matches
+```
+<!-- blank:end -->
+<!-- !blank:begin -->
 
 ## Layout
 
@@ -125,11 +152,20 @@ Before a change to the graph, read its how-to in `docs/agents/`:
 - `plugins.md`: SwiftPM command plugins.
 - `compilation-tests.md`: compile-time tests, snippets checked against the compiler's diagnostics. <!-- compilation:line -->
 - `swift-version.md`: raising the Swift floor.
+<!-- !blank:end -->
 
 ## Commands
 
 Every shell command gets a timeout. macOS has no `timeout`; use
 `perl -e 'alarm 1800; exec @ARGV' <command>`.
+<!-- blank:begin -->
+
+| Command | Does |
+|---|---|
+| `just template-update` | Merge the project template's changes since `.template.json`'s commit; resolve conflicts, then run the project's checks |
+
+<!-- blank:end -->
+<!-- !blank:begin -->
 
 | Command | Does |
 |---|---|
@@ -185,8 +221,10 @@ Every shell command gets a timeout. macOS has no `timeout`; use
   `Tests/X/Performance/`.
 - Release builds use their own output base (see the justfile). Don't create other output bases
   or copies of the repo, and shut down any extra Bazel server you start.
+<!-- !blank:end -->
 - `tools/load-gate` (a Claude Code hook) holds a command that builds or tests while the machine
   is busy, and says how long it waited. `LOAD_GATE=off` turns it off; its docstring has the rest.
+<!-- !blank:begin -->
 - Run suites through Bazel, not `swift test --filter`.
 - First-party warnings are errors (`tools/swift_rules.bzl`); dependencies build quietly. Fix the
   warning, never suppress it. DocC's are too: `just docs` fails on a link that doesn't resolve.
@@ -466,8 +504,18 @@ DebugDrawer holds an app's debug-only tools, as plugins. <!-- swiftui:line -->
 Their conventions carry over: value types, typed errors, `checked:` spellings that throw where <!-- performance:line -->
 the plain spelling traps, tests with Swift Testing. <!-- performance:line -->
 Their conventions carry over: value types, typed errors, tests with Swift Testing. <!-- !performance:line -->
+<!-- !blank:end -->
+<!-- blank:begin -->
+
+## Building blocks
+
+Each session starts with the owner's own libraries, found on GitHub by a SessionStart hook
+(`scripts/building_blocks.py`). Where this project can use one, it comes before hand-written code
+or a third-party package for the same job.
+<!-- blank:end -->
 
 ## Workflow
+<!-- !blank:begin -->
 
 ### Adding a feature
 
@@ -548,6 +596,7 @@ Watch for these:
 | `Android/`, `scripts/android.py`, or an API the app calls | `just android-test` (needs the Android SDK and an emulator; say so when they aren't installed) <!-- android:line --> |
 | Code under `#if os(Windows)`, `NON_WINDOWS_PACKAGES`, `NON_WINDOWS_TARGETS` or `.github/workflows/Windows.yml` | `just windows`, after committing <!-- windows:line --> |
 | A change meant to be faster | `just bench-simulated-compare --target <Module>Benchmarks`, not `just bench-compare` <!-- benchmarks:line --> |
+<!-- !blank:end -->
 
 ### Pushing
 
@@ -594,12 +643,29 @@ Every merge also deploys to Fly.io.
 finished commits unpushed. Push once per batch: when the work the owner gave you is done (the
 whole request, or Ready is empty when working the backlog), push everything it produced together.
 There is no CI, so nothing checks a push but you: verify the committed state in a clean worktree
-first, `bazel test //...` in debug, then `--config=release`.
+first, `bazel test //...` in debug, then `--config=release`. <!-- !blank:line -->
+first, with the project's own build and tests. <!-- blank:line -->
 <!-- !ci:end -->
 
 ## House rules
 
 ### Code (*default*)
+<!-- blank:begin -->
+
+- **Declarative and composable.** Describe what a value is, not the steps that build it. Prefer
+  small types and functions that compose over flags, configuration objects and long imperative
+  bodies. A caller should be able to read an expression top to bottom and know the result.
+- **Don't reinvent the wheel.** If the language's ecosystem already has it, use it: the owner's
+  libraries (Building blocks above) where they fit, then the standard library, then
+  well-maintained packages. Write it yourself only when nothing fits, and say which package was
+  rejected and why in the commit message.
+- Names come from established libraries or the literature, familiar programmer terms first.
+  Never invent names. One name per concept. Spell names out.
+- Delete unused API rather than keeping it.
+- Small files, one main type each.
+- No hooks added only for tests.
+<!-- blank:end -->
+<!-- !blank:begin -->
 
 - **Declarative and composable.** Describe what a value is, not the steps that build it. Prefer
   small types and functions that compose (modifiers returning a new value, result builders,
@@ -672,8 +738,26 @@ library with none of that can skip this section.
   keeping user data private. Levels: `debug` a path taken, `info` a notable event, `notice` a
   degraded result (cached data served), `error` a failure; cancellation is not a failure. Tests
   don't pin logs.
+<!-- !blank:end -->
 
 ### Tests (*default*)
+<!-- blank:begin -->
+
+- Each test is self-contained and portable: no assertion or setup helpers, not DRY; a test
+  copied to another file still works. Shared fixture data is tolerated; shared assertions are not.
+- Test names state the rule they pin ("An empty name is refused").
+- **Sociable.** A test runs the real code under test and its real collaborators wherever they are
+  fast and deterministic, and replaces only the seams that reach out (network, disk, clock) or
+  that it must steer.
+- **Shape.** Arrange; then act; then assert, with a blank line between. Name the values
+  `expected…` and `actual`.
+- **Deterministic.** Never sleep to let something happen: order concurrent work with gates the
+  test opens, and advance a test clock.
+- **Unhappy paths.** Every failure a seam can produce (a timeout, no network, a malformed
+  response, a missing resource) has a test of what the caller sees.
+- Randomized tests are seeded so a failure reproduces from its seed alone.
+<!-- blank:end -->
+<!-- !blank:begin -->
 
 - Swift Testing (`import Testing`, `@Suite`, `@Test`, `#expect`, `#require`). Never XCTest.
 - Each test is self-contained and portable: no assertion or setup helpers, not DRY; a test
@@ -711,6 +795,7 @@ library with none of that can skip this section.
 - Randomized tests are seeded so a failure reproduces from its seed alone: a SwiftPRNG generator
   drawn through its platform-stable `uniform(in:)`, `integer(in:)` and `bernoulli(_:)`, never the
   standard library's `random(in:using:)`, whose answers may change between Swift releases.
+<!-- !blank:end -->
 
 ### Docs (*default*)
 
@@ -719,6 +804,7 @@ library with none of that can skip this section.
   fine.
 - Doc comments: a one-line summary, then parameters, return value, complexity, and what traps or
   throws.
+<!-- !blank:begin -->
 - `//` comments say why, where the code makes a choice a reader would question: the data
   structure, an actor over a `Mutex`, deliberate duplication, a force unwrap, the package rejected
   and when it would become the right one. Doc comments describe the API; these record decisions. A
@@ -730,6 +816,17 @@ library with none of that can skip this section.
 - Run prose docs (READMEs, DocC articles, doc comments, this file and `docs/agents/`) through the
   `humanizer` skill (`/humanizer`) before committing them; not code, `//` comments, commit
   messages or backlog items.
+<!-- !blank:end -->
+<!-- blank:begin -->
+- Comments say why, where the code makes a choice a reader would question: the data structure,
+  deliberate duplication, the package rejected and when it would become the right one. Doc
+  comments describe the API; these record decisions. A comment that restates the code is deleted.
+- The README is the front page: what the project is, how to install or run it, one short example,
+  and links. Everything else (guides, every option, reference) goes in the project's docs, which
+  the README links to. A section that grows past a screen moves out there.
+- Run prose docs (READMEs, doc comments and this file) through the `humanizer` skill
+  (`/humanizer`) before committing them; not code, comments, commit messages or backlog items.
+<!-- blank:end -->
 
 ### Git (*default*)
 
@@ -738,6 +835,7 @@ library with none of that can skip this section.
   any your session's instructions still ask for.
 - One commit per finished feature or fix, after its suites pass.
 - Never file bugs with third-party projects; record them locally.
+<!-- !blank:begin -->
 
 ## API conventions (*default*)
 
@@ -782,3 +880,4 @@ library with none of that can skip this section.
 - Write overflow guards as comparisons (`x <= Int.max / 4`), not a discarded
   `multipliedReportingOverflow` result.
 <!-- performance:end -->
+<!-- !blank:end -->

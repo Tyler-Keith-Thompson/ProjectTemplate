@@ -2,6 +2,7 @@
 .claude/worktrees/
 .delta/
 
+# !blank:begin
 # Bazel
 /bazel-*
 /user.bazelrc
@@ -20,6 +21,7 @@
 # Xcode (generated from the Bazel graph by `just generate`)
 /xcode/
 xcuserdata/
+# !blank:end
 
 # embedded:begin
 # ESP-IDF: the build, downloaded components, and the full configuration it expands from

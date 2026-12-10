@@ -67,6 +67,7 @@ workflows run in Linux containers, and an iOS app's tests need a Mac.
 | `mcp` | `templates/mcp/` on top: a `Tools` module on the [MCP Swift SDK](https://github.com/modelcontextprotocol/swift-sdk) (`ToolServer`; `ToolHandler`, whose work takes `Decodable` arguments and returns or throws `Encodable` values, sent as structured content and as JSON text; an example `greet` tool), `ToolsTests` against a real client over `InMemoryTransport`, a `ProjectNameMCP` executable (swift-argument-parser) serving them on `StdioTransport`, `just run`, and `just install` into `~/.local/bin/projectname-mcp`. Platforms narrow to macOS; the README's installation section and README tests are dropped, and the README says how to register the server with `claude mcp add`. |
 | `app` | `templates/app/` on top: an iOS app in SwiftUI (`Apps/ProjectName`, an `ios_application` holding only the composition root), a `GreetingService` module (a `@Mockable` protocol, `_GreetingService`, a `Container` factory) tested on the Mac, and two iOS modules (`IOS_MODULES` in `scripts/modules.py`), `DesignSystem` and `GreetingFeature`, which Bazel builds for the simulator and Package.swift leaves out. `GreetingFeatureTests` runs in the simulator: ViewInspector tests with a `TestClock` under `withMainSerialExecutor`, and snapshot tests through `tools/snapshots` (references in `__Snapshots__`, packaged into the bundle; `just record-snapshots`). DebugDrawer attached at the root view, opened on Control-D or a shake in debug builds and compiled to no-ops in release (`Apps/ProjectName/DebugDrawerTrigger.swift`). An XCUITest smoke test (`just smoke`), `just run`, and `just lint` (`tools/lint.bzl`: SwiftLint with `.swiftlint.yml`, and a11y-check), which `just test` runs first. No CI (`--ci` and `--trunk` are refused); the README's installation section and README tests are dropped. |
 | `embedded` | `templates/embedded/` on top: `Firmware/`, an ESP-IDF project for the ESP32-C6 whose app (`Firmware/main`) is Embedded Swift; `tools/embedded.bzl`, which compiles every module in `FIRMWARE_MODULES` (`scripts/modules.py`) as Embedded Swift for the chip beside its host library (`//Sources/X:XEmbedded`, built by `bazel build //...`) and gathers them as `//Firmware:Modules`; and `tools/embedded-swift`, the one swift.org toolchain both builds use. `just firmware`, `just flash`, `just monitor`, `just menuconfig`, `just firmware-size`. Platforms narrow to macOS; the README's installation section and README tests are dropped. |
+| `blank` | The agent setup alone, which works in any language: `AGENTS.md` and `CLAUDE.md` with the language-neutral rules (decisions, the timeout rule, the load gate, pushing, code, tests, docs and Git), `README.md`, `.claude/settings.json` with its hooks and without the Bazel permissions, `scripts/building_blocks.py`, `tools/load-gate`, `LICENSE`, a `.gitignore`, and a justfile holding `just template-update`. No Swift, Bazel, SwiftPM, `scripts/modules.py` or CI, and no options; bootstrap runs no tests. |
 
 ## Options
 
@@ -96,8 +97,8 @@ workflows run in Linux containers, and an iOS app's tests need a Mac.
 
 ## Requirements
 
-Every project needs macOS with Xcode's Swift 6.4 toolchain, and `bazelisk` and `just` from
-Homebrew. The rest depends on what you turn on:
+Every Swift project needs macOS with Xcode's Swift 6.4 toolchain, and `bazelisk` and `just` from
+Homebrew; a blank one needs `just` alone. The rest depends on what you turn on:
 
 | For | You need |
 |---|---|

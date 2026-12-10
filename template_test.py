@@ -1217,6 +1217,144 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"No device on adb and no emulator '{NAME.lower()}' (emulator -list-avds: other)", result.stderr)
 
+    def bootstrap_blank(self, label):
+        """A full bootstrap.sh run of the blank type into the scratch directory; returns its directory."""
+        destination = self.scratch / label
+        result = run("bash", str(self.template / "bootstrap.sh"), "--blank", "--yes", NAME, str(destination),
+                     cwd=self.scratch)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return destination
+
+    def test_blank_renders_the_agent_setup_alone_with_no_marker_and_no_swift(self):
+        expected_files = [".claude/settings.json", ".gitignore", ".template.json", "AGENTS.md", "CLAUDE.md", "LICENSE",
+                          "README.md", "justfile", "scripts/building_blocks.py", "tools/load-gate"]
+        marker = re.compile(r"(?:#|//|<!--)\s*!?\w+:(?:begin|end|line)\b|^\s*(?:#|//)\|", re.MULTILINE)
+        swift = re.compile(r"swift|bazel|package\.swift|modules\.py|greeting", re.IGNORECASE)
+
+        directory = self.bootstrap_blank("blank")
+
+        actual_files = sorted(path.relative_to(directory).as_posix() for path in directory.rglob("*")
+                              if path.is_file() and ".git" not in path.relative_to(directory).parts)
+        self.assertEqual(actual_files, expected_files)
+        for relative in expected_files:
+            self.assertIsNone(marker.search((directory / relative).read_text()), relative)
+        for relative in ["AGENTS.md", "CLAUDE.md", "README.md", "justfile", ".gitignore", ".claude/settings.json"]:
+            self.assertIsNone(swift.search((directory / relative).read_text()), relative)
+        self.assertTrue((directory / ".git").is_dir())
+
+    def test_blank_agents_md_keeps_the_language_neutral_rules(self):
+        expected_sections = ["## Making decisions (*default*)", "Every shell command gets a timeout.",
+                             "`tools/load-gate` (a Claude Code hook)", "## Building blocks", "### Pushing",
+                             "### Code (*default*)", "### Tests (*default*)", "### Docs (*default*)",
+                             "### Git (*default*)", "Commit message style: `[main] - <summary>`, no trailers",
+                             "`humanizer` skill", "No history (\"previously\", \"renamed\")"]
+        swift_only = ["## Module graph", "## API conventions", "### Seams and composition", "### What to run",
+                      "### Adding a feature", "Mockable", "DocC", "just test"]
+
+        directory = self.render_blank("blank-agents")
+
+        actual = (directory / "AGENTS.md").read_text()
+        for section in expected_sections:
+            self.assertIn(section, actual)
+        for section in swift_only:
+            self.assertNotIn(section, actual)
+
+    def render_blank(self, label):
+        directory = self.scratch / label
+        result = run("bash", str(self.template / "bootstrap.sh"), "--render-only", "--blank", NAME, str(directory),
+                     cwd=self.scratch)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return directory
+
+    def test_blank_settings_keep_the_hooks_and_drop_the_swift_builds_permissions(self):
+        template_settings = json.loads((self.template / ".claude" / "settings.json").read_text())
+        expected_allow = ["Bash(just *)", "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)"]
+
+        directory = self.render_blank("blank-settings")
+
+        actual = json.loads((directory / ".claude" / "settings.json").read_text())
+        self.assertEqual(actual["permissions"]["allow"], expected_allow)
+        self.assertEqual(actual["hooks"], template_settings["hooks"])
+        self.assertEqual(actual["attribution"], {"commit": "", "pr": ""})
+
+    def test_blank_hooks_run_in_the_project(self):
+        directory = self.render_blank("blank-hooks")
+        # No gh on the path, so the building-blocks hook can't reach GitHub and falls back to its cache.
+        environment = dict(os.environ, PATH="/usr/bin:/bin", CLAUDE_PROJECT_DIR=str(directory),
+                           XDG_CACHE_HOME=str(self.scratch / "blank-hooks-cache"),
+                           LOAD_GATE_STATE=str(self.scratch / "blank-hooks-gate"))
+        settings = json.loads((directory / ".claude" / "settings.json").read_text())
+        commands = {event: entries[0]["hooks"][0]["command"] for event, entries in settings["hooks"].items()}
+        hook_input = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls -la"}})
+
+        building_blocks = subprocess.run(["bash", "-c", commands["SessionStart"]], cwd=directory, capture_output=True,
+                                         text=True, env=environment, timeout=60)
+        load_gate = subprocess.run(["bash", "-c", commands["PreToolUse"]], cwd=directory, input=hook_input,
+                                   capture_output=True, text=True, env=environment, timeout=60)
+
+        self.assertEqual(building_blocks.returncode, 0, building_blocks.stderr)
+        self.assertEqual(load_gate.returncode, 0, load_gate.stderr)
+        self.assertEqual(load_gate.stdout, "")
+
+    def test_blank_takes_no_option(self):
+        for option in ["--benchmarks", "--mutation", "--fuzz", "--differential", "--compilation", "--ci", "--trunk",
+                       "--performance", "--ios"]:
+            destination = self.scratch / f"blank-refused{option}"
+
+            result = run("bash", str(self.template / "bootstrap.sh"), "--render-only", "--blank", option, NAME,
+                         str(destination), cwd=self.scratch)
+
+            self.assertNotEqual(result.returncode, 0, option)
+            self.assertIn(f"{option} doesn't apply to the blank type", result.stderr)
+
+    def test_a_fresh_blank_project_notes_no_option_and_template_py_refuses_options_and_retyping(self):
+        spec = importlib.util.spec_from_file_location("template_under_test", self.template / "template.py")
+        template = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(template)
+        project = self.bootstrap_blank("blank-refusals")
+        git("add", "-A", cwd=project)
+        git("commit", "-q", "-m", "project", cwd=project)
+        stamp = json.loads((project / ".template.json").read_text())
+
+        unstamped = template.unstamped_options(project, stamp)
+        add = self.template_py("add", str(project), "--benchmarks")
+        retype = self.template_py("retype", str(project), "--type", "library")
+
+        self.assertEqual(stamp["type"], "blank")
+        self.assertEqual(stamp["commit"], self.commit)
+        self.assertEqual(unstamped, [])
+        self.assertNotEqual(add.returncode, 0)
+        self.assertIn("--benchmarks doesn't apply to the blank type", add.stderr)
+        self.assertNotEqual(retype.returncode, 0)
+        self.assertIn("can't be retyped", retype.stderr)
+        self.assertEqual(git("status", "--porcelain", cwd=project), "")
+
+    def test_update_merges_a_later_change_to_a_shared_file_into_a_blank_project(self):
+        project = self.bootstrap_blank("blank-update")
+        agents = project / "AGENTS.md"
+        own_description = agents.read_text().replace(
+            "<One paragraph: what Demo is, what it is built with, who uses it.>", DESCRIPTION)
+        agents.write_text(own_description)
+        git("add", "-A", cwd=project)
+        git("commit", "-q", "-m", "project", cwd=project)
+        gate = self.template / "tools" / "load-gate"
+        stock = gate.read_text()
+        git("checkout", "-q", "-b", "blank-gate-change", cwd=self.template)
+        gate.write_text(stock.replace("LOAD_GATE_SPACING=20     seconds", "LOAD_GATE_SPACING=20     whole seconds"))
+        git("commit", "-q", "-am", "a change to the load gate", cwd=self.template)
+        later = git("rev-parse", "HEAD", cwd=self.template)
+        expected_gate = gate.read_text()
+        git("checkout", "-q", "main", cwd=self.template)
+
+        result = self.template_py("update", str(project), "--to", later)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((project / "tools" / "load-gate").read_text(), expected_gate)
+        self.assertEqual(agents.read_text(), own_description)
+        self.assertIn("run the project's checks", result.stdout)
+        self.assertNotIn("just modules", result.stdout)
+        self.assertEqual(json.loads((project / ".template.json").read_text())["commit"], later)
+
     def test_windows_renders_a_swiftpm_job_on_the_swift_toolchain_release_that_ci_calls(self):
         directory = self.render(self.scratch / "windows-library", "--library", "--windows", "--trunk")
         modules = (directory / "scripts" / "modules.py").read_text()

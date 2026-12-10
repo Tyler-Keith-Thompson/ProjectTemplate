@@ -23,11 +23,17 @@ options need more; [What a new project has](docs/projects.md#requirements) lists
 | `mcp` | An MCP server for Claude Code |
 | `app` | An iOS app in SwiftUI |
 | `embedded` | ESP32 firmware in Embedded Swift |
+| `blank` | A project in any language: the agent setup alone |
 
-Every type gets Bazel for development and SwiftPM for publishing, both written from one module
+Every Swift type gets Bazel for development and SwiftPM for publishing, both written from one module
 table, plus a justfile, Swift Testing, DocC and an `AGENTS.md` for coding agents. Every type but
 `app` also gets GitHub Actions CI, which releases a patch version on each push to `main`; an iOS
 app's tests need a Mac, and the workflows run on Linux.
+
+The `blank` type is for a project in another language, or one with no build at all. It keeps the
+parts of the template that don't depend on Swift: `AGENTS.md`'s language-neutral rules,
+`.claude/settings.json` with its hooks (the building-blocks list and the load gate), the license, a
+`.gitignore` and `just template-update`. It takes no options.
 
 ## Options
 
@@ -55,6 +61,7 @@ app's tests need a Mac, and the workflows run on Linux.
 ./bootstrap.sh --library --benchmarks MyLibrary
 ./bootstrap.sh --server --fly --database MyService
 ./bootstrap.sh --app MyApp
+./bootstrap.sh --blank MyTool
 ```
 
 ### When to use `--performance`

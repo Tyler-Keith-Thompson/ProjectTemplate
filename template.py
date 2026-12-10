@@ -21,7 +21,7 @@
       A library or server stamped before --performance existed gets a note that the template now
       renders the throwing error convention, and how to keep trap and `checked:` spellings.
 
-  ./template.py stamp PROJECT [--type library|server|embedded|mcp|app] [--benchmarks] [--mutation] [--fuzz]
+  ./template.py stamp PROJECT [--type library|server|embedded|mcp|app|blank] [--benchmarks] [--mutation] [--fuzz]
                               [--differential] [--compilation] [--wasm] [--explore] [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance]
                               [--fly] [--database] [--no-ci]
                               [--trunk] [--name NAME] [--commit REVISION]
@@ -34,8 +34,8 @@
       with the stamp's options and again with the new ones added, and every file that differs is
       merged three ways into the project, as `update` does; the stamp then records the options. It
       refuses an option the stamped commit's bootstrap.sh doesn't know (run `update` first) or one
-      that doesn't apply to the project's type. Nothing is committed; PROJECT must have no
-      uncommitted changes.
+      that doesn't apply to the project's type (the blank type takes none). Nothing is committed;
+      PROJECT must have no uncommitted changes.
 
   ./template.py remove PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--compilation] [--wasm] [--explore]
                                [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance] [--fly] [--database] [--ci]
@@ -54,8 +54,9 @@
       Change a project's type, such as a library that grew into an MCP server. The template is
       rendered at the stamped commit as the stamp's type and again as the new one, and every file
       that differs is merged three ways into the project, as `add` does; the stamp then records the
-      type. It refuses a type the stamped commit doesn't know (run `update` first) and options the
-      new type doesn't take. Nothing is committed; PROJECT must have no uncommitted changes.
+      type. It refuses a type the stamped commit doesn't know (run `update` first), options the
+      new type doesn't take, and a change to or from the blank type, which shares no code with the
+      others. Nothing is committed; PROJECT must have no uncommitted changes.
 
 The stamp is PROJECT/.template.json, written by bootstrap.sh. .github/docs/updating.md describes
 the workflow.
@@ -657,12 +658,22 @@ def print_report(report, regenerate, swift_note=None):
               f"{regenerate.stderr.strip()}")
     if swift_note:
         print(f"\n{swift_note}")
-    print("\nNext: resolve any conflicts, `just modules`, `just test`, review `git diff`, then commit.")
+    if regenerate is None:
+        # A project with no scripts/modules.py (the blank type) has no generated files to refresh.
+        print("\nNext: resolve any conflicts, run the project's checks, review `git diff`, then commit.")
+    else:
+        print("\nNext: resolve any conflicts, `just modules`, `just test`, review `git diff`, then commit.")
     return 1 if report["conflicted"] or report["duplicated"] or (regenerate is not None and regenerate.returncode != 0) else 0
 
 
+# The types built in Swift; the blank type is any language, and takes no option.
+SWIFT_TYPES = ("library", "server", "embedded", "mcp", "app")
+TYPES = (*SWIFT_TYPES, "blank")
+
 # Options that apply to some types only: the types each applies to.
-TYPE_ONLY = {"wasm": ("library", "embedded"), "explore": ("library",), "views": ("library",), "examples": ("library",), "ios": ("library", "server"), "simulator": ("library", "server"),
+TYPE_ONLY = {"benchmarks": SWIFT_TYPES, "mutation": SWIFT_TYPES, "fuzz": SWIFT_TYPES, "differential": SWIFT_TYPES,
+             "compilation": SWIFT_TYPES,
+             "wasm": ("library", "embedded"), "explore": ("library",), "views": ("library",), "examples": ("library",), "ios": ("library", "server"), "simulator": ("library", "server"),
              "watchos": ("library",), "tvos": ("library",), "visionos": ("library",), "android": ("library",), "windows": ("library",),
              # Firmware, MCP servers and apps throw rather than trap.
              "performance": ("library", "server"), "fly": ("server",), "database": ("server",),
@@ -766,6 +777,9 @@ def retype(arguments):
     if stamp["type"] == arguments.type:
         print(f"{project.name} is already the {arguments.type} type.")
         return 0
+    if "blank" in (stamp["type"], arguments.type):
+        sys.exit(f"The blank type shares no code with the Swift types, so {project.name} can't be retyped "
+                 f"between them; bootstrap a new project and move the code over")
     wrong_type = [feature for feature in TYPE_ONLY
                   if enabled(stamp, feature) and arguments.type not in TYPE_ONLY[feature]]
     if wrong_type:
@@ -879,7 +893,7 @@ def main():
 
     stamp_parser = commands.add_parser("stamp", help="record which template commit and options a project matches")
     stamp_parser.add_argument("project")
-    stamp_parser.add_argument("--type", choices=["library", "server", "embedded", "mcp", "app"], default="library")
+    stamp_parser.add_argument("--type", choices=TYPES, default="library")
     for feature in FEATURES:
         if feature in ON_BY_DEFAULT:
             stamp_parser.add_argument(f"--no-{feature}", dest=feature, action="store_false")
@@ -903,7 +917,7 @@ def main():
 
     retype_parser = commands.add_parser("retype", help="change a project's type")
     retype_parser.add_argument("project")
-    retype_parser.add_argument("--type", choices=["library", "server", "embedded", "mcp", "app"], required=True)
+    retype_parser.add_argument("--type", choices=TYPES, required=True)
     retype_parser.set_defaults(run=retype)
 
     arguments = parser.parse_args()

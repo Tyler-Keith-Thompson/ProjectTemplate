@@ -1,4 +1,5 @@
 PROJECT_ROOT := justfile_directory()
+# !blank:begin
 BAZEL := "bazel"
 
 # Optimized builds use a separate output base: switching --compilation_mode changes the
@@ -439,6 +440,13 @@ ci-secrets:
     fi
     printf '%s' "$key" | gh secret set BUILDBUDDY_API_KEY
 # ci:end
+# !blank:end
+# blank:begin
+#|
+#| [doc('List the recipes')]
+#| default:
+#|     @just --list
+# blank:end
 
 # The checkout of ProjectTemplate this project came from; .template.json records the commit.
 PROJECT_TEMPLATE := env("PROJECT_TEMPLATE", home_directory() / "workspace" / "ProjectTemplate")
@@ -446,6 +454,7 @@ PROJECT_TEMPLATE := env("PROJECT_TEMPLATE", home_directory() / "workspace" / "Pr
 [doc('Merge the project template’s changes since .template.json’s commit into this checkout (needs a clean worktree), e.g. just template-update, or just template-update --to <commit>')]
 template-update *args="":
     python3 {{PROJECT_TEMPLATE}}/template.py update {{PROJECT_ROOT}} {{args}}
+# !blank:begin
 
 [doc('Remove all build artifacts')]
 clean:
@@ -466,3 +475,4 @@ deps target="//Sources/ProjectName":
 [doc('List every buildable target')]
 targets:
     {{BAZEL}} query '//...' --output=label_kind
+# !blank:end

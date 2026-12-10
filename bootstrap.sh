@@ -8,12 +8,16 @@
 #
 # Options (anything not given is asked for when run from a terminal, and defaults to "no"
 # otherwise; --yes takes the defaults without asking):
-#   --type library|server|embedded|mcp|app
+#   --type library|server|embedded|mcp|app|blank
 #                           A Swift package (default), a Vapor server with a Docker image,
 #                           ESP32 firmware in Embedded Swift (ESP-IDF; needs swiftly), an MCP
-#                           server over stdio, installed for Claude Code, or an iOS app in SwiftUI
-#                           (view, snapshot and smoke tests in the simulator; lint).
-#   --library, --server, --embedded, --mcp, --app
+#                           server over stdio, installed for Claude Code, an iOS app in SwiftUI
+#                           (view, snapshot and smoke tests in the simulator; lint), or a blank
+#                           project in any language: the agent setup alone (AGENTS.md's
+#                           language-neutral rules, .claude/settings.json and its hooks, LICENSE,
+#                           `just template-update`), with no Swift, Bazel, SwiftPM or CI, and none
+#                           of the options below.
+#   --library, --server, --embedded, --mcp, --app, --blank
 #                           Shorthands for --type.
 #   --benchmarks            Include the Benchmarks/ package.
 #   --mutation              Mutation testing: scripts/mutate.py and `just mutate <Module>`.
@@ -80,8 +84,8 @@
 #   --render-only           Copy, rename and keep or drop the optional sections, then stop: no
 #                           generated files, git, stamp or tests. template.py renders with it.
 #
-# The template is the library type in place. The server, embedded, mcp and app types add
-# templates/<type>/ on top, --views adds templates/views/, --examples templates/examples/, --ios
+# The template is the library type in place. The blank type keeps only the agent setup from it
+# (BLANK_FILES below). The server, embedded, mcp and app types add templates/<type>/ on top, --views adds templates/views/, --examples templates/examples/, --ios
 # templates/ios/, the app type, --ios and --simulator templates/simulator/, --watchos,
 # --tvos and --visionos templates/<platform>/ and templates/apple_simulator/, a library with any of
 # --ios, --simulator and those templates/apple_docs/, --compilation templates/compilation/, --android
@@ -91,7 +95,7 @@
 set -euo pipefail
 
 usage() {
-    sed -n '3,81p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '3,85p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit "${1:-1}"
 }
 
@@ -129,6 +133,7 @@ while [ $# -gt 0 ]; do
         --embedded) TYPE=embedded ;;
         --mcp) TYPE=mcp ;;
         --app) TYPE=app ;;
+        --blank) TYPE=blank ;;
         --benchmarks) BENCHMARKS=true ;;
         --no-benchmarks) BENCHMARKS=false ;;
         --mutation) MUTATION=true ;;
@@ -223,6 +228,7 @@ if [ -z "$TYPE" ]; then
             echo "  3) embedded ESP32 firmware in Embedded Swift: modules tested on the Mac, built for the chip"
             echo "  4) mcp      An MCP server over stdio: typed tools, installed for Claude Code"
             echo "  5) app      An iOS app in SwiftUI: view, snapshot and smoke tests in the simulator"
+            echo "  6) blank    Any language: the agent setup alone, with no Swift, Bazel or CI"
         } > /dev/tty
         while [ -z "$TYPE" ]; do
             printf 'Choose [1]: ' > /dev/tty
@@ -233,6 +239,7 @@ if [ -z "$TYPE" ]; then
                 3|embedded) TYPE=embedded ;;
                 4|mcp) TYPE=mcp ;;
                 5|app) TYPE=app ;;
+                6|blank) TYPE=blank ;;
             esac
         done
     else
@@ -240,9 +247,25 @@ if [ -z "$TYPE" ]; then
     fi
 fi
 case "$TYPE" in
-    library|server|embedded|mcp|app) ;;
-    *) echo "Unknown type: $TYPE (library, server, embedded, mcp or app)" >&2; exit 1 ;;
+    library|server|embedded|mcp|app|blank) ;;
+    *) echo "Unknown type: $TYPE (library, server, embedded, mcp, app or blank)" >&2; exit 1 ;;
 esac
+# The blank type takes no options: each is Swift, Bazel or the GitHub Actions workflows, which
+# build with them.
+if [ "$TYPE" = blank ]; then
+    for option in "benchmarks:$BENCHMARKS" "mutation:$MUTATION" "fuzz:$FUZZ" "differential:$DIFFERENTIAL" \
+        "compilation:$COMPILATION" "wasm:$WASM" "explore:$EXPLORE" "views:$VIEWS" "examples:$EXAMPLES" "ios:$IOS" \
+        "simulator:$SIMULATOR_OPTION" "watchos:$WATCHOS" "tvos:$TVOS" "visionos:$VISIONOS" "android:$ANDROID" \
+        "windows:$WINDOWS" "performance:$PERFORMANCE" "fly:$FLY" "database:$DATABASE" "ci:$CI" "trunk:$TRUNK"; do
+        if [ "${option#*:}" = true ]; then
+            echo "--${option%%:*} doesn't apply to the blank type, which has no Swift, Bazel or CI" >&2
+            exit 1
+        fi
+    done
+    BENCHMARKS=false MUTATION=false FUZZ=false DIFFERENTIAL=false COMPILATION=false WASM=false EXPLORE=false
+    VIEWS=false EXAMPLES=false IOS=false SIMULATOR_OPTION=false WATCHOS=false TVOS=false VISIONOS=false
+    ANDROID=false WINDOWS=false PERFORMANCE=false FLY=false DATABASE=false CI=false TRUNK=false
+fi
 if [ "$TYPE" != server ] && { [ "$FLY" = true ] || [ "$DATABASE" = true ]; }; then
     echo "--fly and --database apply to the server type only" >&2
     exit 1
@@ -361,7 +384,7 @@ elif [ "$TYPE" = embedded ]; then
     EXAMPLES=false
     IOS=false
     WASM="$(ask_unset "$WASM" "Tests on WebAssembly (wasm32-wasi, a 32-bit Int like the chip's)?")"
-elif [ "$TYPE" = mcp ] || [ "$TYPE" = app ]; then
+elif [ "$TYPE" = mcp ] || [ "$TYPE" = app ] || [ "$TYPE" = blank ]; then
     FLY=false
     DATABASE=false
     WASM=false
@@ -408,11 +431,13 @@ SERVER=false
 EMBEDDED=false
 MCP=false
 APP=false
+BLANK=false
 [ "$TYPE" = library ] && LIBRARY=true
 [ "$TYPE" = server ] && SERVER=true
 [ "$TYPE" = embedded ] && EMBEDDED=true
 [ "$TYPE" = mcp ] && MCP=true
 [ "$TYPE" = app ] && APP=true
+[ "$TYPE" = blank ] && BLANK=true
 LITESTREAM=false
 [ "$FLY" = true ] && [ "$DATABASE" = true ] && LITESTREAM=true
 # What the app type and --views share: SwiftLint and a11y-check (`just lint`), and the packages
@@ -552,6 +577,37 @@ remove_unless "$LITESTREAM" litestream.yml scripts/docker-entrypoint.sh
 remove_unless "$CI" .github
 remove_unless "$TRUNK" .trunk
 
+# The blank type keeps the parts of the template no language needs: the agent instructions and
+# Claude Code's settings and hooks, the license, ignores, and the justfile's template-update.
+# Everything else is the Swift library's. A list of what stays, rather than of what goes, so a file
+# the template adds later stays out of blank projects until someone decides it belongs there.
+# Rejected: a templates/blank/ of its own, whose AGENTS.md would copy the shared rules and drift.
+BLANK_FILES=(.claude/settings.json .gitignore AGENTS.md CLAUDE.md LICENSE README.md justfile
+    scripts/building_blocks.py tools/load-gate)
+if [ "$BLANK" = true ]; then
+    find "$DEST" -type f | while IFS= read -r file; do
+        relative="${file#"$DEST"/}"
+        keep=false
+        for kept in "${BLANK_FILES[@]}"; do
+            [ "$relative" = "$kept" ] && keep=true
+        done
+        [ "$keep" = true ] || rm -f "$file"
+    done
+    find "$DEST" -depth -mindepth 1 -type d -empty -delete
+    # JSON has no comments to mark, so the Swift build's permissions are dropped here.
+    python3 - "$DEST/.claude/settings.json" <<'PY'
+import json, sys
+
+path = sys.argv[1]
+with open(path) as file:
+    settings = json.load(file)
+settings["permissions"]["allow"] = [rule for rule in settings["permissions"]["allow"]
+                                    if "bazel" not in rule and "modules.py" not in rule]
+with open(path, "w") as file:
+    file.write(json.dumps(settings, indent=2) + "\n")
+PY
+fi
+
 # Paths first, deepest first, so a renamed directory's children are already renamed.
 # The lowercase name is a Kotlin package's directory (Android/app/src/main/kotlin/com/example/projectname).
 find "$DEST" -depth \( -name '*ProjectName*' -o -name '*projectname*' \) -not -path "$DEST/.git/*" | while IFS= read -r path; do
@@ -578,7 +634,7 @@ done
 #                                                       it stops the render, naming file and line
 #
 # <comment> is #, // or <!--. Blocks nest; a line is kept when every enclosing block is.
-python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "compilation=$COMPILATION" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "tvos=$TVOS" "visionos=$VISIONOS" "android=$ANDROID" "windows=$WINDOWS" "apple_simulator=$APPLE_SIMULATOR" "apple_docs=$APPLE_DOCS" "macos_docs=$MACOS_DOCS" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "fly=$FLY" \
+python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "compilation=$COMPILATION" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "tvos=$TVOS" "visionos=$VISIONOS" "android=$ANDROID" "windows=$WINDOWS" "apple_simulator=$APPLE_SIMULATOR" "apple_docs=$APPLE_DOCS" "macos_docs=$MACOS_DOCS" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "blank=$BLANK" "fly=$FLY" \
     "database=$DATABASE" "litestream=$LITESTREAM" "ci=$CI" "trunk=$TRUNK" "template=false" <<'PY'
 import pathlib, re, sys
 
@@ -691,6 +747,19 @@ else
 fi
 
 cd "$DEST"
+if [ "$BLANK" = true ]; then
+    if [ ! -d .git ]; then
+        git init -q -b main
+    fi
+    echo
+    echo "$NAME is ready at $DEST."
+    echo
+    echo "Next:"
+    echo "  1. Fill in the <placeholders> in README.md and AGENTS.md, and add the project's own build,"
+    echo "     test and layout to them."
+    echo "  2. git add -A && git commit -m \"[main] - $NAME from the project template\""
+    exit 0
+fi
 python3 scripts/modules.py
 if [ ! -d .git ]; then
     git init -q -b main
