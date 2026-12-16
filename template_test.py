@@ -2629,6 +2629,62 @@ class TemplateCommandTests(unittest.TestCase):
 
         self.assertEqual(actual, expected)
 
+    def test_a_mutant_test_runs_a_simulator_bundles_pinned_tests_by_identifier_and_counts_its_result_bundles_failures(self):
+        directory = self.render(self.scratch / "mutant-test-simulator-pins", "--library", "--mutation")
+        rule = (directory / "tools" / "mutant_test.bzl").read_text()
+        script = re.search(r'_SCRIPT = """(.*?)"""', rule, re.S).group(1)
+        # The simulator runner's filter form, run as Python: Starlark's join is Python's.
+        identifiers = {}
+        exec(re.search(r"^def _identifiers\(.*?^    return .*?$", rule, re.M | re.S).group(0), identifiers)
+        pinned = identifiers["_identifiers"](["GreetingTests/defaults()", "GreetingTests/shown(colorScheme:)"])
+        calls = directory / "calls"
+        # Stands in for xcrun: a result bundle's tests, with one failed test case when the bundle
+        # marked it failed.
+        tools = directory / "tools-bin"
+        tools.mkdir()
+        (tools / "xcrun").write_text(
+            '#!/bin/bash\nfor a in "$@"; do last="$a"; done\n'
+            'result=Passed; [ "$(cat "$last/mark")" = failed ] && result=Failed\n'
+            'echo "{\\"testNodes\\": [{\\"nodeType\\": \\"Test Suite\\", \\"children\\": [{\\"nodeType\\": \\"Test Case\\",'
+            ' \\"nodeIdentifier\\": \\"GreetingTests/defaults()\\", \\"result\\": \\"$result\\"}]}]}"\n')
+        (tools / "xcrun").chmod(0o755)
+        # Stands in for a simulator bundle: records its filter, writes no JUnit XML, and fails with a
+        # failed test in its result bundle when its filter is FAIL_WHEN ("all" for an unfiltered run).
+        # With STALE a filtered run fails with no test failed, as the runner does when no test matches.
+        bundle = directory / "bundle"
+        bundle.write_text(
+            "#!/bin/bash\n"
+            f'echo "${{TESTBRIDGE_TEST_ONLY:-all}}" >> "{calls}"\n'
+            'mkdir -p "$TEST_UNDECLARED_OUTPUTS_DIR/DemoTests.xcresult"\n'
+            'if [ "${TESTBRIDGE_TEST_ONLY:-all}" = "$FAIL_WHEN" ]; then\n'
+            '  echo failed > "$TEST_UNDECLARED_OUTPUTS_DIR/DemoTests.xcresult/mark"; exit 65\nfi\n'
+            'echo passed > "$TEST_UNDECLARED_OUTPUTS_DIR/DemoTests.xcresult/mark"\n'
+            '[ -z "${STALE:-}" ] || [ -z "${TESTBRIDGE_TEST_ONLY:-}" ] || exit 1\n'
+            "exit 0\n")
+        bundle.chmod(0o755)
+        text = script.format(variable="DEMO_MUTANT", mutant=0, environment="", limit=10,
+                             bundles=f"//Tests/DemoTests:DemoTestsSimulator\t./bundle\t{pinned}")
+        cases = {"the pinned tests fail": {"FAIL_WHEN": pinned}, "only every test fails": {"FAIL_WHEN": "all"},
+                 "a renamed pin matches no test": {"FAIL_WHEN": "all", "STALE": "1"},
+                 "every test passes": {"FAIL_WHEN": "none"}}
+        expected = {"the pinned tests fail": (0, [pinned], True),
+                    "only every test fails": (0, [pinned, "all"], True),
+                    "a renamed pin matches no test": (0, [pinned, "all"], True),
+                    "every test passes": (1, [pinned, "all"], False)}
+        actual = {}
+
+        for name, variables in cases.items():
+            calls.unlink(missing_ok=True)
+            result = subprocess.run(["bash", "-c", text], cwd=directory, capture_output=True, text=True,
+                                    env={**os.environ, "TEST_TMPDIR": str(directory),
+                                         "PATH": f"{tools}:{os.environ['PATH']}", **variables})
+            reported = ('mutant_test: xcresult //Tests/DemoTests:DemoTestsSimulator\n{"testNodes"' in result.stdout
+                        and '"result": "Failed"' in result.stdout)
+            actual[name] = (result.returncode, calls.read_text().splitlines(), reported)
+
+        self.assertEqual(pinned, "GreetingTests/defaults(),GreetingTests/shown(colorScheme:)")
+        self.assertEqual(actual, expected)
+
     def test_a_mutant_test_prints_the_tests_of_a_failing_bundles_result_bundle_zipped_or_not(self):
         directory = self.render(self.scratch / "mutant-test-xcresult", "--library", "--mutation")
         rule = (directory / "tools" / "mutant_test.bzl").read_text()
@@ -2658,7 +2714,7 @@ class TemplateCommandTests(unittest.TestCase):
         if shutil.which("ditto"):
             cases["a zip"] = {"ZIPPED": "1"}
         expected = {name: (0, 'mutant_test: xcresult //Tests/DemoTests:DemoTestsSimulator\n'
-                              '{"bundle": "DemoTests.xcresult", "mark": "run"}\n\nmutant_test: end\n')
+                              '{"bundle": "DemoTests.xcresult", "mark": "run"}\nmutant_test: end\n')
                     for name in cases}
         actual = {}
 
@@ -2759,10 +2815,11 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn('load("//tools:mutant_test.bzl", "mutant_test")', targets)
         self.assertIn('    name = "nocomma",\n', targets)
         self.assertIn('    pins = {"//Tests/GreetingsTests:GreetingsTests": ["GreetingTests/Nested/deep()", '
-                      '"GreetingTests/defaults()"]},\n', targets)
+                      '"GreetingTests/defaults()"], "//Tests/GreetingsTests:GreetingsTestsSimulator": '
+                      '["GreetingTests/defaults()"]},\n', targets)
         self.assertIn("    pins = {},\n", targets)
+        self.assertIn('    simulator_tests = ["//Tests/GreetingsTests:GreetingsTestsSimulator"],\n', targets)
         self.assertIn('    tests = ["//Tests/GreetingsTests", "//Tests/GreetingsTests:GreetingsTestsSimulator"],\n', targets)
-        self.assertNotIn('GreetingsTestsSimulator": [', targets)
         self.assertIn('    tags = ["manual", "resources:simulator:1"],\n', targets)
         self.assertIn(f'    variable = "{NAME.upper()}_MUTANT",\n', targets)
 
