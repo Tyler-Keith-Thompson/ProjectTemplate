@@ -120,8 +120,9 @@ worktree, records the options in the stamp, and never commits.
 `remove` is its mirror: it renders the stamped commit with the project's options and with the
 named ones off, and merges the difference the same way, so what an option brought goes where the
 project left it alone, a file the project changed is kept and reported, and files the project
-added itself stay. It refuses an option the stamp doesn't have on, and `--ci` while `--trunk`
-stays on; it needs a clean worktree, records the options off in the stamp, and never commits.
+added itself stay. It refuses an option the stamp doesn't have on, `--ci` while `--trunk`
+stays on, and `--swiftpm` outside the app and MCP types or while an option that builds with
+SwiftPM (`--benchmarks`, `--compilation`, `--fuzz`, `--differential`, `--wasm`) stays on; it needs a clean worktree, records the options off in the stamp, and never commits.
 Removing `--wasm` from a project with `--explore` keeps `NON_WASI_PACKAGES`, which the explorer's
 WebAssembly build still needs.
 

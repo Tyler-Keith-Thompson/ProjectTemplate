@@ -1,16 +1,20 @@
 # Changing the module graph
 
 How to add each kind of target or package to `scripts/modules.py`. After any change:
-`just modules`, `just test` (which runs `//:package_swift_test`) and `just spm`.
+`just modules`, `just test` (which runs `//:package_swift_test`) and `just spm`. <!-- swiftpm:line -->
+`just modules` and `just test`. <!-- !swiftpm:line -->
 
 ## Modules and test targets
 
 - Add a module: a row in `MODULES` (name, group, description, dependencies), then `just modules`.
 - Add a test target: a row in `TEST_TARGETS`. A target with a `Performance/` directory of Swift
   sources must be listed in `PERFORMANCE_TESTS`, and the reverse.
+  `just mutate` refuses a spec whose `TESTS` names such a target, since its timed tests run through <!-- mutation:line --><!-- !swiftpm:line -->
+  SwiftPM, which this project doesn't have. <!-- mutation:line --><!-- !swiftpm:line -->
 - Run a test target in the iOS simulator as well (the tests of a module every platform builds that
   holds code under `#if canImport(UIKit)`): its name in `SIMULATOR_TESTS`, then `just modules`. It
-  stays in Package.swift and keeps its run on the Mac and Linux, and gains
+  stays in Package.swift and keeps its run on the Mac and Linux, and gains <!-- swiftpm:line -->
+  keeps its run on the Mac and Linux, and gains <!-- !swiftpm:line -->
   `//Tests/<Target>:<Target>Simulator`, an `ios_unit_test` of the same tests inside
   `tools/test_host`, which `just test` runs on a Mac and Linux skips. Every iOS simulator test
   takes `tools/test_host:runner` (`tools/apple_simulator`'s rule), so `--test_filter` picks Swift
@@ -99,7 +103,8 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   environment; the generator writes the names as `env_inherit` on that target's `swift_test`, its
   Performance one and its simulator `ios_unit_test`, so only those targets see the variable and
   only their cached results depend on it. Not `--test_env` in `.bazelrc`, which hands it to every
-  test. SwiftPM passes the whole environment already. `check()` refuses a name that isn't a test
+  test. SwiftPM passes the whole environment already. `check()` refuses a name that isn't a test <!-- swiftpm:line -->
+  test. `check()` refuses a name that isn't a test <!-- !swiftpm:line -->
   target.
 - Add a live test, one that reaches a real service and skips itself without a credential: a row
   in `TEST_TARGETS`, its name in `LIVE_TESTS`, the credential's variable in `TEST_ENVIRONMENT`, and
@@ -109,10 +114,12 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   result. `just live-test` runs every live test by name, reading the credential from the shell
   through `env_inherit` (`<VARIABLE>=… just live-test`); `--test_env` would change the
   configuration, which .bazelrc refuses to discard the analysis cache for. Its library still
-  builds under `bazel build //...`, so a change that breaks it fails there. Package.swift leaves it
-  out, since `swift test` runs every target it declares, and so do `just wasi-test` and the
-  Windows job; `tools/live_tests.bzl` tells `//:package_swift_test` and Xcode's "All tests" scheme
-  to do the same. Gate the live suite on the credential with
+  builds under `bazel build //...`, so a change that breaks it fails there. Package.swift leaves it <!-- swiftpm:line -->
+  out, since `swift test` runs every target it declares, and so do `just wasi-test` and the <!-- swiftpm:line -->
+  Windows job; `tools/live_tests.bzl` tells `//:package_swift_test` and Xcode's "All tests" scheme <!-- swiftpm:line -->
+  to do the same. Gate the live suite on the credential with <!-- swiftpm:line -->
+  builds under `bazel build //...`, so a change that breaks it fails there. `tools/live_tests.bzl` <!-- !swiftpm:line -->
+  tells Xcode's "All tests" scheme to leave it out too. Gate the live suite on the credential with <!-- !swiftpm:line -->
   `.enabled(if: ProcessInfo.processInfo.environment["<VARIABLE>"]?.isEmpty == false)`, so a run
   without it, or with it set but empty, is skipped rather than failed. Give the target at least
   one test that runs offline too (the request a call builds, say): rules_swift's runner fails a
@@ -125,13 +132,16 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   service again: list the module's offline test targets there. <!-- mutation:line -->
 - Compile a target with a Swift language feature (`@_extern(c)` needs `Extern` on Swift 6.4): the
   module or test target's name and the features in `EXPERIMENTAL_FEATURES` or `UPCOMING_FEATURES`
-  (`{"<Module>": ["Extern"]}`), then `just modules`. Package.swift gets
-  `.enableExperimentalFeature` or `.enableUpcomingFeature` in the target's `swiftSettings`, beside
-  MOCKING's define, and never `unsafeFlags`, which would stop other packages depending on this
-  one. Bazel gets the matching `-enable-experimental-feature` or `-enable-upcoming-feature` in
+  (`{"<Module>": ["Extern"]}`), then `just modules`. Package.swift gets <!-- swiftpm:line -->
+  `.enableExperimentalFeature` or `.enableUpcomingFeature` in the target's `swiftSettings`, beside <!-- swiftpm:line -->
+  MOCKING's define, and never `unsafeFlags`, which would stop other packages depending on this <!-- swiftpm:line -->
+  one. Bazel gets the matching `-enable-experimental-feature` or `-enable-upcoming-feature` in <!-- swiftpm:line -->
+  (`{"<Module>": ["Extern"]}`), then `just modules`. Bazel gets `-enable-experimental-feature` or <!-- !swiftpm:line -->
+  `-enable-upcoming-feature` and the feature in <!-- !swiftpm:line -->
   `copts` (a firmware module's Embedded Swift copy too), <!-- embedded:line -->
   `copts`, <!-- !embedded:line -->
-  and `//:package_swift_test` fails while the two disagree. A test target's speed-reliant target
+  and `//:package_swift_test` fails while the two disagree. A test target's speed-reliant target <!-- swiftpm:line -->
+  beside MOCKING's define. A test target's speed-reliant target <!-- !swiftpm:line -->
   takes its features. Only the target named compiles with them, so a module that uses one in its
   implementation alone asks nothing of its dependents. `check()` refuses a name that isn't a module
   or test target, and a feature listed twice or under both tables. A release compiler refuses an
@@ -143,7 +153,8 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   output): the test target's name and the executables in `TEST_EXECUTABLES`
   (`{"<Target>Tests": ["<Executable>"]}`), then `just modules`. Bazel puts each in the target's
   swift_test runfiles (`data`) and sets a variable named after it to its path there (`env`);
-  SwiftPM builds it beside the test bundle, where a test that finds no variable looks. A mutant's
+  SwiftPM builds it beside the test bundle, where a test that finds no variable looks. A mutant's <!-- swiftpm:line -->
+  a mutant's <!-- !swiftpm:line -->
   target passes the variable on, and the child inherits the mutant's switch, so `just mutate`
   reaches the code it runs.
   `check()` refuses a name that isn't a test target or an executable, and a simulator-only target.
@@ -174,13 +185,16 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
 - Generate mocks: uncomment the Mockable row in `PACKAGES`, add `mockable/Mockable` to the
   module that declares the protocol and to its test target, add `swiftpkg_mockable` to
   `use_repo`, then `just modules` and `just resolve`. The generator defines `MOCKING` for that
-  module in debug builds only, in both build systems.
+  module in debug builds only, in both build systems. <!-- swiftpm:line -->
+  module in debug builds only. <!-- !swiftpm:line -->
 - A package whose main module takes the project's name (`import ProjectName` is the library
   itself) lists it in `MODULES`; the generator then writes no umbrella.
 - A package only Apple platforms build (Objective-C, a wrapper of an Apple framework) goes in
-  `APPLE_ONLY_PACKAGES` too. Package.swift declares it only on an Apple host, since SwiftPM builds
-  every declared package's plugins and an Apple-only package's may not build on Linux, and links
-  its products on Apple platforms only. So the targets still build on Linux, and the code that uses
+  `APPLE_ONLY_PACKAGES` too. Package.swift declares it only on an Apple host, since SwiftPM builds <!-- swiftpm:line -->
+  every declared package's plugins and an Apple-only package's may not build on Linux, and links <!-- swiftpm:line -->
+  its products on Apple platforms only. So the targets still build on Linux, and the code that uses <!-- swiftpm:line -->
+  `APPLE_ONLY_PACKAGES` too, which links its products on Apple platforms only. So the targets <!-- !swiftpm:line -->
+  still build on Linux, and the code that uses <!-- !swiftpm:line -->
   them sits under `#if canImport(...)`.
 <!-- wasi:begin -->
 - A package that builds everywhere but WebAssembly (one on NIOPosix: Hummingbird, Vapor) goes in

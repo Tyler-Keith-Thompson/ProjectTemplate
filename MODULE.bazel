@@ -42,9 +42,11 @@ system_sdk.configure_sdks(names = [
 bazel_dep(name = "rules_xcodeproj", version = "4.1.0")
 
 # ── Swift Package Manager dependencies ───────────────────────────────
-# Declared in //swift:Package.swift, a manifest that exists only to feed Bazel. The root
-# Package.swift stays the published package definition; scripts/modules.py writes both from one
-# table (PACKAGES), so they name the same packages. Run `just resolve` after changing them.
+# Declared in //swift:Package.swift, a manifest that exists only to feed Bazel. The root # swiftpm:line
+# Package.swift stays the published package definition; scripts/modules.py writes both from one # swiftpm:line
+# table (PACKAGES), so they name the same packages. Run `just resolve` after changing them. # swiftpm:line
+# Declared in //swift:Package.swift, a manifest that exists only to feed Bazel, which # !swiftpm:line
+# scripts/modules.py writes from PACKAGES. Run `just resolve` after changing them. # !swiftpm:line
 bazel_dep(name = "rules_swift_package_manager", version = "1.26.0")
 
 swift_deps = use_extension(

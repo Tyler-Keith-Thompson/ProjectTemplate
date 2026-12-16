@@ -76,6 +76,12 @@
 #                           published docs or explorer, or deploys on push. CI is on by default
 #                           (--ci), and the only option asked as [Y/n]. The app type has none: the
 #                           workflows run in Linux containers, and its tests need a Mac.
+#   --no-swiftpm            App or MCP only: Bazel is the only build. No root Package.swift,
+#                           //:package_swift_test, `just spm`, `just spm-test` or `just verify`;
+#                           swift/Package.swift still resolves the packages Bazel builds. SwiftPM is
+#                           on by default (--swiftpm) and never asked about. The options that build
+#                           with SwiftPM (--benchmarks, --compilation, --fuzz, --differential, --wasm)
+#                           need it.
 #   --no-benchmarks, --no-mutation, --no-fuzz,
 #                           --no-differential, --no-compilation, --no-wasm, --no-explore, --no-views, --no-examples, --no-ios, --no-simulator,
 #                           --no-watchos, --no-tvos, --no-visionos, --no-android, --no-windows, --no-performance, --no-fly,
@@ -95,7 +101,7 @@
 set -euo pipefail
 
 usage() {
-    sed -n '3,85p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '3,91p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit "${1:-1}"
 }
 
@@ -121,6 +127,7 @@ FLY=""
 DATABASE=""
 CI=""
 TRUNK=""
+SWIFTPM=""
 ASK=true
 RENDER_ONLY=false
 POSITIONAL=()
@@ -176,6 +183,8 @@ while [ $# -gt 0 ]; do
         --no-trunk) TRUNK=false ;;
         --ci) CI=true ;;
         --no-ci) CI=false ;;
+        --swiftpm) SWIFTPM=true ;;
+        --no-swiftpm) SWIFTPM=false ;;
         -y|--yes) ASK=false ;;
         --render-only) RENDER_ONLY=true; ASK=false ;;
         -h|--help) usage 0 ;;
@@ -262,6 +271,13 @@ if [ "$TYPE" = blank ]; then
             exit 1
         fi
     done
+    # SwiftPM is neither on nor off in a project with no Swift: the stamp leaves it out, and the
+    # sections it marks render as they do by default.
+    if [ -n "$SWIFTPM" ]; then
+        echo "--$([ "$SWIFTPM" = true ] || echo no-)swiftpm doesn't apply to the blank type, which has no Swift, Bazel or CI" >&2
+        exit 1
+    fi
+    SWIFTPM=true
     BENCHMARKS=false MUTATION=false FUZZ=false DIFFERENTIAL=false COMPILATION=false WASM=false EXPLORE=false
     VIEWS=false EXAMPLES=false IOS=false SIMULATOR_OPTION=false WATCHOS=false TVOS=false VISIONOS=false
     ANDROID=false WINDOWS=false PERFORMANCE=false FLY=false DATABASE=false CI=false TRUNK=false
@@ -318,6 +334,25 @@ if [ "$TYPE" = app ]; then
         exit 1
     fi
     CI=false
+fi
+# SwiftPM builds and tests the package beside Bazel unless --no-swiftpm, which only an app or an MCP
+# server can take: what they ship (an app, an executable) Bazel builds. A library publishes its
+# Package.swift, a server's Docker image builds with SwiftPM, and the embedded type tests its
+# firmware modules through it.
+[ -n "$SWIFTPM" ] || SWIFTPM=true
+if [ "$SWIFTPM" = false ]; then
+    case "$TYPE" in
+        library) echo "--no-swiftpm applies to the app and MCP types only: a library publishes its Package.swift" >&2; exit 1 ;;
+        server) echo "--no-swiftpm applies to the app and MCP types only: the server's Docker image builds with SwiftPM" >&2; exit 1 ;;
+        embedded) echo "--no-swiftpm applies to the app and MCP types only: the embedded type tests its firmware modules through SwiftPM" >&2; exit 1 ;;
+    esac
+    for option in "benchmarks:$BENCHMARKS" "compilation:$COMPILATION" "fuzz:$FUZZ" "differential:$DIFFERENTIAL" "wasm:$WASM"; do
+        if [ "${option#*:}" = true ]; then
+            echo "--${option%%:*} builds with SwiftPM, which --no-swiftpm leaves out" >&2
+            exit 1
+        fi
+    done
+    BENCHMARKS=false COMPILATION=false FUZZ=false DIFFERENTIAL=false WASM=false
 fi
 
 ask_unset() {  # ask_unset <current value> <question>; prints the value, asking when unset
@@ -466,7 +501,7 @@ MACOS_DOCS=false
 { [ "$VIEWS" = true ] || [ "$APPLE_DOCS" = true ]; } && MACOS_DOCS=true
 
 if [ "$RENDER_ONLY" = false ]; then
-    echo "Creating $NAME ($TYPE; benchmarks: $BENCHMARKS, mutation: $MUTATION, fuzz: $FUZZ, differential: $DIFFERENTIAL, compilation: $COMPILATION, wasm: $WASM, explore: $EXPLORE, views: $VIEWS, examples: $EXAMPLES, ios: $IOS, simulator: $SIMULATOR_OPTION, watchos: $WATCHOS, tvos: $TVOS, visionos: $VISIONOS, android: $ANDROID, windows: $WINDOWS, performance: $PERFORMANCE, fly: $FLY, database: $DATABASE, ci: $CI, trunk: $TRUNK) at $DEST"
+    echo "Creating $NAME ($TYPE; benchmarks: $BENCHMARKS, mutation: $MUTATION, fuzz: $FUZZ, differential: $DIFFERENTIAL, compilation: $COMPILATION, wasm: $WASM, explore: $EXPLORE, views: $VIEWS, examples: $EXAMPLES, ios: $IOS, simulator: $SIMULATOR_OPTION, watchos: $WATCHOS, tvos: $TVOS, visionos: $VISIONOS, android: $ANDROID, windows: $WINDOWS, performance: $PERFORMANCE, fly: $FLY, database: $DATABASE, ci: $CI, trunk: $TRUNK, swiftpm: $SWIFTPM) at $DEST"
 fi
 
 mkdir -p "$DEST"
@@ -575,6 +610,7 @@ remove_unless "$FLY" fly.toml
 remove_unless "$DATABASE" Sources/App/Database
 remove_unless "$LITESTREAM" litestream.yml scripts/docker-entrypoint.sh
 remove_unless "$CI" .github
+remove_unless "$SWIFTPM" Package.swift tools/swiftpm.bzl docs/agents/plugins.md
 remove_unless "$TRUNK" .trunk
 
 # The blank type keeps the parts of the template no language needs: the agent instructions and
@@ -635,7 +671,7 @@ done
 #
 # <comment> is #, // or <!--. Blocks nest; a line is kept when every enclosing block is.
 python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "compilation=$COMPILATION" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "tvos=$TVOS" "visionos=$VISIONOS" "android=$ANDROID" "windows=$WINDOWS" "apple_simulator=$APPLE_SIMULATOR" "apple_docs=$APPLE_DOCS" "macos_docs=$MACOS_DOCS" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "blank=$BLANK" "fly=$FLY" \
-    "database=$DATABASE" "litestream=$LITESTREAM" "ci=$CI" "trunk=$TRUNK" "template=false" <<'PY'
+    "database=$DATABASE" "litestream=$LITESTREAM" "ci=$CI" "trunk=$TRUNK" "swiftpm=$SWIFTPM" "template=false" <<'PY'
 import pathlib, re, sys
 
 root = pathlib.Path(sys.argv[1])
@@ -728,15 +764,18 @@ if COMMIT="$(git -C "$TEMPLATE" rev-parse --verify HEAD 2>/dev/null)"; then
         MODIFIED=true
         echo "Note: the template has uncommitted changes, so the stamp in .template.json is approximate." >&2
     fi
-    python3 - "$DEST/.template.json" "$COMMIT" "$NAME" "$TYPE" "$BENCHMARKS" "$MUTATION" "$FUZZ" "$DIFFERENTIAL" "$COMPILATION" "$WASM" "$EXPLORE" "$VIEWS" "$EXAMPLES" "$IOS" "$SIMULATOR_OPTION" "$WATCHOS" "$TVOS" "$VISIONOS" "$ANDROID" "$WINDOWS" "$PERFORMANCE" "$FLY" "$DATABASE" "$CI" "$TRUNK" "$MODIFIED" <<'PY'
+    python3 - "$DEST/.template.json" "$COMMIT" "$NAME" "$TYPE" "$BENCHMARKS" "$MUTATION" "$FUZZ" "$DIFFERENTIAL" "$COMPILATION" "$WASM" "$EXPLORE" "$VIEWS" "$EXAMPLES" "$IOS" "$SIMULATOR_OPTION" "$WATCHOS" "$TVOS" "$VISIONOS" "$ANDROID" "$WINDOWS" "$PERFORMANCE" "$FLY" "$DATABASE" "$CI" "$TRUNK" "$SWIFTPM" "$BLANK" "$MODIFIED" <<'PY'
 import json, sys
 
-path, commit, name, kind, benchmarks, mutation, fuzz, differential, compilation, wasm, explore, views, examples, ios, simulator, watchos, tvos, visionos, android, windows, performance, fly, database, ci, trunk, modified = sys.argv[1:]
+path, commit, name, kind, benchmarks, mutation, fuzz, differential, compilation, wasm, explore, views, examples, ios, simulator, watchos, tvos, visionos, android, windows, performance, fly, database, ci, trunk, swiftpm, blank, modified = sys.argv[1:]
 stamp = {"commit": commit, "name": name, "type": kind, "benchmarks": benchmarks == "true",
          "mutation": mutation == "true", "fuzz": fuzz == "true",
          "differential": differential == "true", "compilation": compilation == "true", "wasm": wasm == "true",
          "explore": explore == "true", "views": views == "true", "examples": examples == "true", "ios": ios == "true", "simulator": simulator == "true", "watchos": watchos == "true", "tvos": tvos == "true", "visionos": visionos == "true", "android": android == "true", "windows": windows == "true", "performance": performance == "true", "fly": fly == "true", "database": database == "true",
          "ci": ci == "true", "trunk": trunk == "true"}
+# Missing means on; the blank type, with no Swift, has neither.
+if blank != "true":
+    stamp["swiftpm"] = swiftpm == "true"
 if modified == "true":
     stamp["modified"] = True
 with open(path, "w") as file:
@@ -831,8 +870,13 @@ if [ "$CI" = true ]; then
 fi
 if [ "$TRUNK" = true ]; then
     next "Trunk: install Trunk's GitHub app on the repository and turn on its merge queue for main"
-    echo "     (app.trunk.io). Branch protection on main should require \`ci / Bazel tests\` and"
-    echo "     \`ci / SwiftPM tests\`, so a pull request merges only through the queue."
+    if [ "$SWIFTPM" = true ]; then
+        echo "     (app.trunk.io). Branch protection on main should require \`ci / Bazel tests\` and"
+        echo "     \`ci / SwiftPM tests\`, so a pull request merges only through the queue."
+    else
+        echo "     (app.trunk.io). Branch protection on main should require \`ci / Bazel tests\`, so a pull"
+        echo "     request merges only through the queue."
+    fi
 fi
 if [ "$FLY" = true ] && [ "$CI" = true ]; then
     next "Fly.io: \`fly launch --no-deploy --copy-config --name $LOWER\` (app names are global; if"

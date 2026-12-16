@@ -6,7 +6,7 @@ version: 0.1
 merge:
   required_statuses:
     - Bazel tests
-    - SwiftPM tests
+    - SwiftPM tests # swiftpm:line
     - Windows / SwiftPM tests # windows:line
     - WASI / SwiftPM tests on WASI # wasm:line
     - Android / Swift for Android # android:line

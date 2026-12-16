@@ -1,5 +1,6 @@
-# Deployment targets. These match `platforms:` in Package.swift (PLATFORMS in scripts/modules.py);
-# keep the two in step.
+# Deployment targets. These match `platforms:` in Package.swift (PLATFORMS in scripts/modules.py); # swiftpm:line
+# keep the two in step. # swiftpm:line
+# Deployment targets. These match PLATFORMS in scripts/modules.py; keep the two in step. # !swiftpm:line
 build --macos_minimum_os=15.0
 build --host_macos_minimum_os=15.0
 

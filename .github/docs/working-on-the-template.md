@@ -9,14 +9,16 @@ and `templates/` stay behind.
 
 ## Optional pieces
 
-Every optional piece (`benchmarks`, `mutation`, `fuzz`, `differential`, `compilation`, `wasm`, `explore`, `views`, `examples`, `ios`, `watchos`, `tvos`, `visionos`, `android`, `windows`, `apple_simulator`, `apple_docs`, `macos_docs`, `performance`, `library`, `server`, `embedded`, `mcp`, `app`, `blank`, `fly`, `database`, `litestream`, `swiftui`, `simulator`, `wasi`, `ci`, `trunk`) keeps
+Every optional piece (`benchmarks`, `mutation`, `fuzz`, `differential`, `compilation`, `wasm`, `explore`, `views`, `examples`, `ios`, `watchos`, `tvos`, `visionos`, `android`, `windows`, `apple_simulator`, `apple_docs`, `macos_docs`, `performance`, `library`, `server`, `embedded`, `mcp`, `app`, `blank`, `fly`, `database`, `litestream`, `swiftui`, `simulator`, `wasi`, `ci`, `trunk`, `swiftpm`) keeps
 or drops the sections marked for it, in any text file. `litestream` is on with `fly` and `database`
 together, `swiftui` with `app` or `views` (the lint stack and view-test packages they share), `simulator`
 with `app`, `ios` or the `--simulator` option (the test host, `.bazelrc`'s simulator settings and `tools/ios.bzl`), `apple_docs` with a library
 that has `simulator` or `apple_simulator` (each module documented on those platforms too), `macos_docs` with `views` or
 `apple_docs` (the DocC workflow on macOS), and
 `wasi` with `wasm` or `explore`: what any build for wasm32-wasi needs, `NON_WASI_PACKAGES` and its
-manifest condition, so a render without either names neither WASI nor wasm. `template` is never on
+manifest condition, so a render without either names neither WASI nor wasm. `swiftpm` is on unless
+`--no-swiftpm` (app and mcp only): it marks the root `Package.swift` and everything that builds,
+checks or describes it, and `!swiftpm` the Bazel-only rewordings. `template` is never on
 in a render: it marks what only the template's checkout needs, such as `.bazelignore`'s `templates`.
 
 - `# feature:begin` / `# feature:end` blocks (`//` in Swift and JavaScript, `<!-- -->` in
@@ -91,6 +93,8 @@ The template repository runs no CI, so these local checks are all that stands be
    - `--server` alone, with `--database`, and with `--fly --database`;
    - `--embedded` alone and with `--wasm`;
    - `--mcp`;
+   - `--app --no-swiftpm` and `--mcp --no-swiftpm`, after touching anything marked `swiftpm`: no
+     `Package.swift`, and no `just spm`, `spm-test`, `verify` or `package_swift_test` left in it;
    - `--blank`, after touching `AGENTS.md`, `README.md`, `.gitignore`, the justfile or a file in
      `BLANK_FILES`: no marker left, and no Swift, Bazel or SwiftPM rule in its `AGENTS.md`;
    - `--app` alone and with `--benchmarks --mutation`;

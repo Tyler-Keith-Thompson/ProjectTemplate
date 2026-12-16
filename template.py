@@ -24,22 +24,26 @@
   ./template.py stamp PROJECT [--type library|server|embedded|mcp|app|blank] [--benchmarks] [--mutation] [--fuzz]
                               [--differential] [--compilation] [--wasm] [--explore] [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance]
                               [--fly] [--database] [--no-ci]
-                              [--trunk] [--name NAME] [--commit REVISION]
+                              [--trunk] [--no-swiftpm] [--name NAME] [--commit REVISION]
       Record that PROJECT matches the template at REVISION (default HEAD) with these options, for a
       project made before bootstrap.sh wrote stamps. Later updates merge only what changed after it.
 
   ./template.py add PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--compilation] [--wasm] [--explore]
                             [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance] [--fly] [--database] [--ci] [--trunk]
+                            [--swiftpm]
       Turn options on in a project made without them. The template is rendered at the stamped commit
       with the stamp's options and again with the new ones added, and every file that differs is
       merged three ways into the project, as `update` does; the stamp then records the options. It
       refuses an option the stamped commit's bootstrap.sh doesn't know (run `update` first) or one
-      that doesn't apply to the project's type (the blank type takes none). Nothing is committed;
-      PROJECT must have no uncommitted changes.
+      that doesn't apply to the project's type (the blank type takes none), and one that builds
+      with SwiftPM (--benchmarks, --compilation, --fuzz, --differential, --wasm) in a project
+      without it unless --swiftpm comes too. --swiftpm gives an app or MCP project made with
+      --no-swiftpm its root Package.swift, //:package_swift_test and SwiftPM recipes back. Nothing
+      is committed; PROJECT must have no uncommitted changes.
 
   ./template.py remove PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--compilation] [--wasm] [--explore]
                                [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance] [--fly] [--database] [--ci]
-                               [--trunk]
+                               [--trunk] [--swiftpm]
       Turn options off, the mirror of `add`. The template is rendered at the stamped commit with the
       stamp's options and again with these turned off, and every file that differs is merged three
       ways into the project, as `add` does: what the options brought is removed where the project
@@ -47,15 +51,19 @@
       The stamp then records the options off. It refuses an option the stamp doesn't have on, and
       --ci while --trunk stays on (the merge queue waits for CI's checks), and --simulator while
       --ios stays on (--ios brings the same files). Removing --ios takes the test host with the app
-      unless the stamp has --simulator too: add --simulator first to keep simulator tests. Nothing
-      is committed; PROJECT must have no uncommitted changes.
+      unless the stamp has --simulator too: add --simulator first to keep simulator tests. --swiftpm
+      makes Bazel an app or MCP project's only build (its root Package.swift, //:package_swift_test
+      and SwiftPM recipes go); it refuses the other types, which need SwiftPM, and a project still
+      holding an option that builds with it. Nothing is committed; PROJECT must have no uncommitted
+      changes.
 
   ./template.py retype PROJECT --type library|server|embedded|mcp|app
       Change a project's type, such as a library that grew into an MCP server. The template is
       rendered at the stamped commit as the stamp's type and again as the new one, and every file
       that differs is merged three ways into the project, as `add` does; the stamp then records the
       type. It refuses a type the stamped commit doesn't know (run `update` first), options the
-      new type doesn't take, and a change to or from the blank type, which shares no code with the
+      new type doesn't take, a type that needs SwiftPM for a project made with --no-swiftpm (add
+      --swiftpm first), and a change to or from the blank type, which shares no code with the
       others. Nothing is committed; PROJECT must have no uncommitted changes.
 
 The stamp is PROJECT/.template.json, written by bootstrap.sh. .github/docs/updating.md describes
@@ -100,9 +108,9 @@ def write_stamp(project, stamp):
     (project / STAMP).write_text(json.dumps(stamp, indent=2) + "\n")
 
 
-FEATURES = ("benchmarks", "mutation", "fuzz", "differential", "compilation", "wasm", "explore", "views", "examples", "ios", "simulator", "watchos", "tvos", "visionos", "android", "windows", "performance", "fly", "database", "ci", "trunk")
+FEATURES = ("benchmarks", "mutation", "fuzz", "differential", "compilation", "wasm", "explore", "views", "examples", "ios", "simulator", "watchos", "tvos", "visionos", "android", "windows", "performance", "fly", "database", "ci", "trunk", "swiftpm")
 # Options on unless the stamp says otherwise: a stamp from before the option had it.
-ON_BY_DEFAULT = ("ci",)
+ON_BY_DEFAULT = ("ci", "swiftpm")
 
 
 def enabled(stamp, feature):
@@ -158,6 +166,7 @@ SIGNATURES = {
     "database": "Sources/App/Database",
     "ci": ".github/workflows/CI.yml",
     "trunk": ".trunk/trunk.yaml",
+    "swiftpm": "tools/swiftpm.bzl",
 }
 
 
@@ -680,6 +689,23 @@ TYPE_ONLY = {"benchmarks": SWIFT_TYPES, "mutation": SWIFT_TYPES, "fuzz": SWIFT_T
              # The workflows run in Linux containers; an iOS app's tests need a Mac.
              "ci": ("library", "server", "embedded", "mcp"), "trunk": ("library", "server", "embedded", "mcp")}
 
+# SwiftPM is on in every Swift type, and only these can turn it off: what an app or an MCP server
+# ships, Bazel builds. Each other type's reason to keep it.
+SWIFTPM_REQUIRED_BY = {"library": "a library publishes its Package.swift",
+                       "server": "its Docker image builds with SwiftPM",
+                       "embedded": "it tests its firmware modules through SwiftPM"}
+# The options that build with SwiftPM, which a project without it can't take.
+BUILT_WITH_SWIFTPM = ("benchmarks", "compilation", "fuzz", "differential", "wasm")
+
+
+def swiftpm_refusal(kind):
+    """Why the `kind` type can't turn SwiftPM off, or None when it can."""
+    if kind == "blank":
+        return "--swiftpm doesn't apply to the blank type, which has no Swift"
+    if kind in SWIFTPM_REQUIRED_BY:
+        return f"--swiftpm stays on in the {kind} type: {SWIFTPM_REQUIRED_BY[kind]}"
+    return None
+
 
 def add(arguments):
     project = pathlib.Path(arguments.project).resolve()
@@ -695,6 +721,10 @@ def add(arguments):
         sys.exit("--trunk needs CI: the merge queue waits for CI's checks; add --ci with it")
     if "windows" in wanted and not (enabled(stamp, "ci") or "ci" in wanted):
         sys.exit("--windows needs CI: Windows builds the package in a GitHub Actions job; add --ci with it")
+    without_swiftpm = [feature for feature in wanted if feature in BUILT_WITH_SWIFTPM]
+    if without_swiftpm and not (enabled(stamp, "swiftpm") or "swiftpm" in wanted):
+        sys.exit(f"{', '.join('--' + feature for feature in without_swiftpm)} builds with SwiftPM, which "
+                 f"{project.name} has off (--no-swiftpm); add --swiftpm with it")
     new_features = [feature for feature in wanted if not has(stamp, feature)]
     if not new_features:
         print(f"{project.name} already has {', '.join('--' + feature for feature in wanted)}.")
@@ -739,6 +769,14 @@ def remove(arguments):
         sys.exit("--trunk needs CI: the merge queue waits for CI's checks; remove --trunk with it")
     if "ci" in wanted and enabled(stamp, "windows") and "windows" not in wanted:
         sys.exit("--windows needs CI: Windows builds the package in a GitHub Actions job; remove --windows with it")
+    if "swiftpm" in wanted:
+        refusal = swiftpm_refusal(stamp["type"])
+        if refusal:
+            sys.exit(refusal)
+        built = [feature for feature in BUILT_WITH_SWIFTPM if enabled(stamp, feature) and feature not in wanted]
+        if built:
+            sys.exit(f"{', '.join('--' + feature for feature in built)} builds with SwiftPM; remove "
+                     f"{'it' if len(built) == 1 else 'them'} with --swiftpm")
     kept_by = [feature for feature in wanted
                if feature in IMPLIED_BY and enabled(stamp, IMPLIED_BY[feature]) and IMPLIED_BY[feature] not in wanted]
     if kept_by:
@@ -785,6 +823,9 @@ def retype(arguments):
     if wrong_type:
         sys.exit(f"The {arguments.type} type doesn't take {', '.join('--' + feature for feature in wrong_type)}, "
                  f"which {project.name} has; take it out by hand first")
+    if not enabled(stamp, "swiftpm") and arguments.type in SWIFTPM_REQUIRED_BY:
+        sys.exit(f"The {arguments.type} type needs SwiftPM ({SWIFTPM_REQUIRED_BY[arguments.type]}), which "
+                 f"{project.name} has off; `./template.py add {project} --swiftpm` first")
     if git("status", "--porcelain", cwd=project):
         sys.exit(f"{project} has uncommitted changes; commit or stash them so the diff shows only the new type")
     commit = resolve(stamp["commit"])
@@ -818,6 +859,13 @@ def stamp_command(arguments):
         sys.exit(f"{', '.join('--' + feature for feature in wrong_type)} doesn't apply to the {arguments.type} type")
     if arguments.trunk and not arguments.ci:
         sys.exit("--trunk needs CI: the merge queue waits for CI's checks")
+    if not arguments.swiftpm:
+        refusal = swiftpm_refusal(arguments.type)
+        if refusal:
+            sys.exit(refusal.replace("--swiftpm", "--no-swiftpm", 1) if arguments.type == "blank" else refusal)
+        built = [feature for feature in BUILT_WITH_SWIFTPM if getattr(arguments, feature)]
+        if built:
+            sys.exit(f"{', '.join('--' + feature for feature in built)} builds with SwiftPM, which --no-swiftpm leaves out")
     name = arguments.name or project.name
     if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", name):
         sys.exit(f"The name must be the UpperCamelCase name the project was made with (a Swift module name), "
@@ -848,6 +896,9 @@ def stamp_command(arguments):
         "ci": arguments.ci,
         "trunk": arguments.trunk,
     }
+    # Missing means on; the blank type, with no Swift, has neither.
+    if arguments.type != "blank":
+        stamp["swiftpm"] = arguments.swiftpm
     write_stamp(project, stamp)
     print(f"Stamped {project / STAMP} at {stamp['commit'][:12]}.")
     return 0

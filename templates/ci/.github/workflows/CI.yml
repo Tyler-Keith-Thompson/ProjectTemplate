@@ -1,8 +1,10 @@
 name: CI
 
-# The Bazel test suite, on every branch but main. PR_CI and Release call it too. Package.swift
-# is checked against the Bazel graph by //:package_swift_test. Bazel does nearly all the work,
-# since BuildBuddy caches it; one SwiftPM job runs the tests as the published package builds them.
+# The Bazel test suite, on every branch but main. PR_CI and Release call it too. Package.swift # swiftpm:line
+# is checked against the Bazel graph by //:package_swift_test. Bazel does nearly all the work, # swiftpm:line
+# since BuildBuddy caches it; one SwiftPM job runs the tests as the published package builds them. # swiftpm:line
+# The Bazel test suite, on every branch but main. PR_CI and Release call it too. Bazel is the # !swiftpm:line
+# only build, and BuildBuddy caches its work. # !swiftpm:line
 on:
   push:
     branches:
@@ -67,6 +69,7 @@ jobs:
       # Debug only: the release configuration's performance tests run locally before a push.
       - name: Test (debug)
         run: bazel test --keep_going //...
+# swiftpm:begin
 
   # The one SwiftPM job: the published package, which Bazel doesn't build. Kept to the tests, since
   # nothing caches it beyond .build.
@@ -85,6 +88,7 @@ jobs:
             swiftpm-${{ runner.arch }}-
       - name: Test
         run: swift test
+# swiftpm:end
 # windows:begin
 
   # SwiftPM on Windows (Windows.yml), which `just windows` also runs alone.

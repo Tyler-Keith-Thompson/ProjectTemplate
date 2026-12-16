@@ -6,9 +6,13 @@ names, gets their paths before a `--`. List it in `GENERATED_SOURCES` under the 
 target or `ProjectNameTestSupport`
 (`{"<Module>": [("<Name>", "//tools/<generator>", [<input labels>], [])]}`), create an empty
 `Generated/<Name>.swift` in the target's directory, then `just modules` and `just sources`.
-Bazel compiles the generator's output; SwiftPM compiles the copy under `Generated/`, which
-`just sources` rewrites and `<Name>_test` fails on while it differs from what the generator
-writes. Commit the copy, and run `just sources` after a change to the generator or its inputs.
+Bazel compiles the generator's output; SwiftPM compiles the copy under `Generated/`, which <!-- swiftpm:line -->
+`just sources` rewrites and `<Name>_test` fails on while it differs from what the generator <!-- swiftpm:line -->
+writes. Commit the copy, and run `just sources` after a change to the generator or its inputs. <!-- swiftpm:line -->
+Bazel compiles the generator's output. The copy under `Generated/` stands in for it where the <!-- !swiftpm:line -->
+generator can't run (`APPLE_ONLY_GENERATED_SOURCES`, below); `just sources` rewrites it, and <!-- !swiftpm:line -->
+`<Name>_test` fails while it differs from what the generator writes. Commit the copy, and run <!-- !swiftpm:line -->
+`just sources` after a change to the generator or its inputs. <!-- !swiftpm:line -->
 `check()` refuses a copy that doesn't exist, and a speed-reliant, iOS or firmware target.
 Simulated benchmarks measure the generator's output, at the copy's path. <!-- benchmarks:line -->
 

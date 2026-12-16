@@ -157,6 +157,7 @@ test-release:
 resolve:
     cd {{PROJECT_ROOT}}/swift && {{SWIFT}} package resolve
 
+# swiftpm:begin
 [doc('Build via SwiftPM too, to verify the published package')]
 spm:
     {{SWIFT}} build
@@ -172,12 +173,15 @@ spm-test *args="":
 
 [doc('Verify both build systems agree — run before pushing')]
 verify: test spm-test
+# swiftpm:end
 
-[doc('Regenerate Package.swift and every BUILD.bazel from scripts/modules.py')]
+[doc('Regenerate Package.swift and every BUILD.bazel from scripts/modules.py')] # swiftpm:line
+#| [doc('Regenerate every BUILD.bazel from scripts/modules.py')] # !swiftpm:line
 modules:
     python3 {{PROJECT_ROOT}}/scripts/modules.py
 
-[doc('Refresh the checked-in copies of generated sources (GENERATED_SOURCES in scripts/modules.py) that SwiftPM compiles')]
+[doc('Refresh the checked-in copies of generated sources (GENERATED_SOURCES in scripts/modules.py) that SwiftPM compiles')] # swiftpm:line
+#| [doc('Refresh the checked-in copies of generated sources (GENERATED_SOURCES in scripts/modules.py), which each <Name>_test checks')] # !swiftpm:line
 sources:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -392,9 +396,11 @@ firmware-size:
 #|
 #| [doc('Build the server optimized and install it as projectname-mcp in ~/.local/bin, where `claude mcp add` points; running sessions keep the old one until they restart')]
 #| install:
-#|     {{SWIFT}} build -c release --product ProjectNameMCP
+#|     {{SWIFT}} build -c release --product ProjectNameMCP  # swiftpm:line
+#|     {{BAZEL_RELEASE}} build --config=release //Sources/ProjectNameMCP  # !swiftpm:line
 #|     mkdir -p {{INSTALL_DIR}}
-#|     install -m 755 "$({{SWIFT}} build -c release --show-bin-path)/ProjectNameMCP" {{INSTALL_DIR}}/.projectname-mcp.new
+#|     install -m 755 "$({{SWIFT}} build -c release --show-bin-path)/ProjectNameMCP" {{INSTALL_DIR}}/.projectname-mcp.new  # swiftpm:line
+#|     install -m 755 "$({{BAZEL_RELEASE}} info --config=release execution_root 2>/dev/null)/$({{BAZEL_RELEASE}} cquery --config=release --output=files //Sources/ProjectNameMCP 2>/dev/null)" {{INSTALL_DIR}}/.projectname-mcp.new  # !swiftpm:line
 #|     # A binary that can't start never replaces a working one.
 #|     {{INSTALL_DIR}}/.projectname-mcp.new --help >/dev/null
 #|     mv -f {{INSTALL_DIR}}/.projectname-mcp.new {{INSTALL_DIR}}/projectname-mcp

@@ -56,6 +56,7 @@ parts of the template that don't depend on Swift: `AGENTS.md`'s language-neutral
 | `--fly`, `--database` | Fly.io deployment; a SQLite database, replicated with Litestream when both are on (server) |
 | `--no-ci` | No GitHub Actions |
 | `--trunk` | Pull requests merge through Trunk's merge queue (with CI) |
+| `--no-swiftpm` | Bazel as the only build: no root `Package.swift` or SwiftPM recipes (app, mcp) |
 
 ```sh
 ./bootstrap.sh --library --benchmarks MyLibrary

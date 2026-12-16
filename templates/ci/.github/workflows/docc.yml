@@ -164,8 +164,10 @@ jobs:
             # Optional, and fork pull requests never see it, so warn rather than fail.
             echo "::warning::BUILDBUDDY_API_KEY is not set; Bazel runs without the remote cache (run just ci-secrets)"
           fi
+      # swiftpm:begin
       - name: Check Package.swift against the Bazel graph
         run: bazel test //:package_swift_test --test_output=errors
+      # swiftpm:end
       - name: Generate the combined documentation
         run: |
           bazel build //:docs

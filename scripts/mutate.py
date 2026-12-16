@@ -154,6 +154,15 @@ def load_spec(module):
         sys.exit(f"scripts/mutants/{module}.py: TESTS names {', '.join(live)}, which LIVE_TESTS in "
                  f"scripts/modules.py lists: a live test reaches a real service, so no mutant runs it. "
                  f"Name the module's offline test targets instead.")
+    # !swiftpm:begin
+    #| # A bundle's speed-reliant tests run through SwiftPM (run_timed), in a copy of the root manifest
+    #| # this project doesn't have; stopping here beats building every mutant first.
+    #| speed_reliant = [b for b in spec["TESTS"] if b in TABLE["PERFORMANCE_TESTS"]]
+    #| if speed_reliant:
+    #|     sys.exit(f"scripts/mutants/{module}.py: TESTS names {', '.join(speed_reliant)}, "
+    #|              f"{'a PERFORMANCE_TESTS target' if len(speed_reliant) == 1 else 'PERFORMANCE_TESTS targets'}, whose timed tests run through SwiftPM, which this project doesn't have "
+    #|              f"(--no-swiftpm). Name test targets without Performance/ tests instead.")
+    # !swiftpm:end
     timed =[TABLE["performance_target"](b) for b in spec["TESTS"] if b in TABLE["PERFORMANCE_TESTS"]]
     return spec["MUTANTS"], list(spec["TESTS"]), timed, spec.get("LIMIT", LIMIT)
 

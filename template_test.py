@@ -696,9 +696,17 @@ class TemplateCommandTests(unittest.TestCase):
                              *(f"--{feature}" for feature in on), NAME, str(directory), cwd=self.scratch)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 stamp = {"commit": self.commit, "name": NAME, "type": kind,
-                         **{feature: feature in on for feature in template.FEATURES if feature != "ci"},
-                         "ci": kind != "app"}
+                         **{feature: feature in on for feature in template.FEATURES if feature not in template.ON_BY_DEFAULT},
+                         "ci": kind != "app", "swiftpm": True}
                 found[f"{kind} {label}"] = template.unstamped_options(directory, stamp)
+        for kind in ("mcp", "app"):
+            directory = self.scratch / f"fresh-{kind}-no-swiftpm"
+            result = run("bash", str(self.template / "bootstrap.sh"), "--render-only", f"--{kind}", "--no-swiftpm",
+                         NAME, str(directory), cwd=self.scratch)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            stamp = {"commit": self.commit, "name": NAME, "type": kind,
+                     **{feature: False for feature in template.FEATURES}, "ci": kind != "app"}
+            found[f"{kind} no-swiftpm"] = template.unstamped_options(directory, stamp)
 
         self.assertEqual(found, {name: [] for name in found})
 
@@ -1354,6 +1362,209 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("run the project's checks", result.stdout)
         self.assertNotIn("just modules", result.stdout)
         self.assertEqual(json.loads((project / ".template.json").read_text())["commit"], later)
+
+    def test_an_app_without_swiftpm_renders_bazel_as_its_only_build(self):
+        expected_absent = ["Package.swift", "tools/swiftpm.bzl", "docs/agents/plugins.md"]
+        expected_present = ["swift/Package.swift", "swift/Package.resolved", "swift/BUILD.bazel"]
+        swiftpm_text = ["just spm", "spm-test", "package_swift_test", "SwiftPM is the published package",
+                        "just verify", "both build systems"]
+        marker = re.compile(r"(?:#|//|<!--)\s*!?\w+:(?:begin|end|line)\b|^\s*(?:#|//)\|", re.MULTILINE)
+
+        directory = self.render(self.scratch / "app-no-swiftpm", "--app", "--no-swiftpm")
+
+        actual = tree(directory)
+        for relative in expected_absent:
+            self.assertNotIn(relative, actual)
+        for relative in expected_present:
+            self.assertIn(relative, actual)
+        justfile = actual["justfile"].decode()
+        for recipe in ["spm:", "spm-test ", "verify:"]:
+            self.assertIsNone(re.search(rf"^{re.escape(recipe)}", justfile, re.MULTILINE), recipe)
+        self.assertRegex(justfile, r"(?m)^resolve:")
+        self.assertRegex(justfile, r"(?m)^sources:")
+        build = actual["BUILD.bazel"].decode()
+        self.assertNotIn("swiftpm", build)
+        self.assertNotIn("package_swift_test", build)
+        for relative in [path for path in actual if path.startswith("Tests/") and path.endswith("BUILD.bazel")]:
+            self.assertNotIn("//:__pkg__", actual[relative].decode(), relative)
+        docs = ["AGENTS.md", "README.md"] + [path for path in actual if path.startswith("docs/agents/")]
+        for relative in docs:
+            for text in swiftpm_text:
+                self.assertNotIn(text, actual[relative].decode(), f"{relative}: {text}")
+        self.assertIn("Bazel is the only build", actual["AGENTS.md"].decode())
+        self.assertIn("Bazel is the only build", actual["README.md"].decode())
+        for relative in [path for path in actual if path.endswith((".md", ".bazel", ".bzl", ".swift"))
+                         or path in ("justfile", ".bazelrc", "scripts/modules.py", "scripts/mutate.py")]:
+            self.assertIsNone(marker.search(actual[relative].decode()), relative)
+
+    def test_an_mcp_server_without_swiftpm_runs_no_swiftpm_job_and_installs_through_bazel(self):
+        directory = self.render(self.scratch / "mcp-no-swiftpm", "--mcp", "--no-swiftpm", "--trunk")
+
+        actual = tree(directory)
+
+        self.assertNotIn("Package.swift", actual)
+        ci = actual[".github/workflows/CI.yml"].decode()
+        self.assertIn("Bazel tests", ci)
+        self.assertNotIn("swift test", ci)
+        self.assertNotIn("SwiftPM", ci)
+        self.assertNotIn("package_swift_test", actual[".github/workflows/docc.yml"].decode())
+        self.assertNotIn("SwiftPM tests", actual[".trunk/trunk.yaml"].decode())
+        self.assertIn("Bazel tests", actual[".trunk/trunk.yaml"].decode())
+        install = actual["justfile"].decode().split("\ninstall:\n", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("{{BAZEL_RELEASE}} build --config=release //Sources/DemoMCP", install)
+        self.assertNotIn("{{SWIFT}}", install)
+        self.assertIn("`just install`", actual["AGENTS.md"].decode())
+
+    def test_no_swiftpm_is_refused_for_the_types_that_need_it_and_with_the_options_that_build_with_it(self):
+        expected_types = {"--library": "a library publishes its Package.swift",
+                          "--server": "the server's Docker image builds with SwiftPM",
+                          "--embedded": "the embedded type tests its firmware modules through SwiftPM",
+                          "--blank": "--no-swiftpm doesn't apply to the blank type"}
+        expected_options = ["--benchmarks", "--compilation", "--fuzz", "--differential"]
+
+        for flag, reason in expected_types.items():
+            result = run("bash", str(self.template / "bootstrap.sh"), "--render-only", flag, "--no-swiftpm", NAME,
+                         str(self.scratch / f"no-swiftpm{flag}"), cwd=self.scratch)
+
+            self.assertNotEqual(result.returncode, 0, flag)
+            self.assertIn(reason, result.stderr)
+        for kind in ["--app", "--mcp"]:
+            for option in expected_options:
+                result = run("bash", str(self.template / "bootstrap.sh"), "--render-only", kind, "--no-swiftpm", option,
+                             NAME, str(self.scratch / f"no-swiftpm{kind}{option}"), cwd=self.scratch)
+
+                self.assertNotEqual(result.returncode, 0, f"{kind} {option}")
+                self.assertIn(f"{option} builds with SwiftPM, which --no-swiftpm leaves out", result.stderr)
+        wasm = run("bash", str(self.template / "bootstrap.sh"), "--render-only", "--mcp", "--no-swiftpm", "--wasm", NAME,
+                   str(self.scratch / "no-swiftpm-mcp-wasm"), cwd=self.scratch)
+        self.assertNotEqual(wasm.returncode, 0)
+        self.assertIn("--wasm", wasm.stderr)
+
+    def test_bootstrap_stamps_swiftpm_off_for_an_app_without_it_and_leaves_it_out_for_blank(self):
+        stand_ins = self.scratch / "stand-ins"
+        stand_ins.mkdir(exist_ok=True)
+        just = stand_ins / "just"
+        just.write_text("#!/bin/sh\nexit 0\n")
+        just.chmod(0o755)
+        destination = self.scratch / "bootstrap-no-swiftpm"
+        environment = dict(os.environ, PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}")
+
+        result = subprocess.run(["bash", str(self.template / "bootstrap.sh"), "--app", "--no-swiftpm", "--yes", NAME,
+                                 str(destination)], cwd=self.scratch, capture_output=True, text=True, env=environment)
+        blank = json.loads((self.bootstrap_blank("bootstrap-blank-swiftpm") / ".template.json").read_text())
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIs(json.loads((destination / ".template.json").read_text())["swiftpm"], False)
+        self.assertFalse((destination / "Package.swift").exists())
+        self.assertTrue((destination / "swift" / "Package.swift").exists())
+        self.assertNotIn("swiftpm", blank)
+
+    def test_check_refuses_a_command_plugin_without_swiftpm(self):
+        directory = self.render(self.scratch / "no-swiftpm-plugin", "--app", "--no-swiftpm")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text().replace(
+            "PLUGINS = []", 'PLUGINS = [("Format", "format", "Formats the sources.", None)]', 1))
+        (directory / "Plugins" / "Format").mkdir(parents=True)
+        (directory / "Plugins" / "Format" / "Format.swift").write_text("import PackagePlugin\n")
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PLUGINS lists command plugins, which are SwiftPM's", result.stderr)
+        self.assertFalse((directory / "Package.swift").exists())
+
+    def test_mutate_without_swiftpm_stops_before_building_on_a_speed_reliant_target(self):
+        directory = self.render(self.scratch / "mutate-no-swiftpm", "--app", "--no-swiftpm", "--mutation")
+        modules = directory / "scripts" / "modules.py"
+        offline = modules.read_text()
+        performance = directory / "Tests" / "GreetingsTests" / "Performance"
+        performance.mkdir()
+        (performance / "GreetingSpeedTests.swift").write_text("import Testing\n")
+        spec = directory / "scripts" / "mutants" / "Greetings.py"
+        work = self.scratch / "mutate-no-swiftpm-work"
+        environment = {**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work)}
+        # A stmt mutant over a declaration is refused before building too, so the run without the
+        # speed-reliant target shows it got past the spec without reaching Bazel.
+        mutant = 'Mutant("copied", G, "var copy = self", "var copy = self.formal()", mode="stmt")'
+        spec.write_text(f'TESTS = ["GreetingsTests"]\nG = "Greeting.swift"\nMUTANTS = [{mutant}]\n')
+        expected_timed = ("scripts/mutants/Greetings.py: TESTS names GreetingsTests, a PERFORMANCE_TESTS target, "
+                          "whose timed tests run through SwiftPM, which this project doesn't have (--no-swiftpm)")
+        expected_bazel = "copied: a stmt mutant can't replace a declaration"
+
+        modules.write_text(offline.replace("PERFORMANCE_TESTS = [\n", 'PERFORMANCE_TESTS = [\n    "GreetingsTests",\n', 1))
+        timed = subprocess.run([sys.executable, "scripts/mutate.py", "Greetings"], cwd=directory, env=environment,
+                               capture_output=True, text=True, timeout=120)
+        modules.write_text(offline)
+        shutil.rmtree(performance)
+        untimed = subprocess.run([sys.executable, "scripts/mutate.py", "Greetings"], cwd=directory, env=environment,
+                                 capture_output=True, text=True, timeout=120)
+
+        self.assertNotEqual(timed.returncode, 0)
+        self.assertIn(expected_timed, timed.stderr)
+        self.assertNotIn(expected_bazel, timed.stderr)
+        self.assertNotEqual(untimed.returncode, 0)
+        self.assertIn(expected_bazel, untimed.stderr)
+        self.assertNotIn("SwiftPM", untimed.stderr)
+        self.assertFalse((work / "modules" / "Greetings" / "work").exists())
+
+    def test_remove_and_add_swiftpm_switch_an_app_between_bazel_alone_and_both_builds(self):
+        project = self.project("swiftpm-round-trip", {"type": "app", "ci": False}, "--app")
+        own = project / "Sources" / "Greetings" / "Farewell.swift"
+        own.write_text("public let farewell = \"Goodbye\"\n")
+        git("add", "-A", cwd=project)
+        git("commit", "-q", "-m", "own edits", cwd=project)
+        bazel_only = self.render(self.scratch / "expected-app-no-swiftpm", "--app", "--no-swiftpm")
+        (bazel_only / "Sources" / "Greetings" / "Farewell.swift").write_text("public let farewell = \"Goodbye\"\n")
+        both = self.render(self.scratch / "expected-app-swiftpm", "--app")
+        (both / "Sources" / "Greetings" / "Farewell.swift").write_text("public let farewell = \"Goodbye\"\n")
+
+        removed = self.template_py("remove", str(project), "--swiftpm")
+        after_remove, removed_stamp = tree(project), json.loads((project / ".template.json").read_text())
+        git("add", "-A", cwd=project)
+        git("commit", "-q", "-m", "without swiftpm", cwd=project)
+        added = self.template_py("add", str(project), "--swiftpm")
+        after_add, added_stamp = tree(project), json.loads((project / ".template.json").read_text())
+
+        self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
+        wanted = tree(bazel_only)
+        self.assertEqual(sorted(after_remove), sorted(wanted))
+        for path in sorted(wanted):
+            self.assertEqual(after_remove[path], wanted[path], path)
+        self.assertFalse(removed_stamp["swiftpm"])
+        self.assertEqual(added.returncode, 0, added.stdout + added.stderr)
+        wanted = tree(both)
+        self.assertEqual(sorted(after_add), sorted(wanted))
+        for path in sorted(wanted):
+            self.assertEqual(after_add[path], wanted[path], path)
+        self.assertTrue(added_stamp["swiftpm"])
+
+    def test_template_py_refuses_swiftpm_off_for_other_types_with_options_that_build_with_it_and_on_retype(self):
+        library = self.project("swiftpm-library", {}, "--library")
+        benchmarks = self.project("swiftpm-benchmarks", {"type": "app", "ci": False, "benchmarks": True}, "--app",
+                                  "--benchmarks")
+        bazel_only = self.project("swiftpm-off", {"type": "mcp", "swiftpm": False}, "--mcp", "--no-swiftpm")
+
+        removed_library = self.template_py("remove", str(library), "--swiftpm")
+        removed_benchmarks = self.template_py("remove", str(benchmarks), "--swiftpm")
+        added_fuzz = self.template_py("add", str(bazel_only), "--fuzz")
+        retyped = self.template_py("retype", str(bazel_only), "--type", "library")
+        stamped = self.template_py("stamp", str(library), "--type", "server", "--no-swiftpm")
+
+        self.assertNotEqual(removed_library.returncode, 0)
+        self.assertIn("--swiftpm stays on in the library type: a library publishes its Package.swift",
+                      removed_library.stderr)
+        self.assertNotEqual(removed_benchmarks.returncode, 0)
+        self.assertIn("--benchmarks builds with SwiftPM; remove it with --swiftpm", removed_benchmarks.stderr)
+        self.assertNotEqual(added_fuzz.returncode, 0)
+        self.assertIn("--fuzz builds with SwiftPM, which swiftpm-off has off (--no-swiftpm); add --swiftpm with it",
+                      added_fuzz.stderr)
+        self.assertNotEqual(retyped.returncode, 0)
+        self.assertIn("The library type needs SwiftPM", retyped.stderr)
+        self.assertIn("--swiftpm` first", retyped.stderr)
+        self.assertNotEqual(stamped.returncode, 0)
+        self.assertIn("--swiftpm stays on in the server type", stamped.stderr)
+        for project in (library, benchmarks, bazel_only):
+            self.assertEqual(git("status", "--porcelain", cwd=project), "")
 
     def test_windows_renders_a_swiftpm_job_on_the_swift_toolchain_release_that_ci_calls(self):
         directory = self.render(self.scratch / "windows-library", "--library", "--windows", "--trunk")

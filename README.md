@@ -175,14 +175,16 @@ result, `{"error": "<reason>"}`, that repeats no part of the request.
 
 ## Development
 
-Bazel is the development build; SwiftPM is the published package. Both are generated from
-`scripts/modules.py`.
+Bazel is the development build; SwiftPM is the published package. Both are generated from <!-- swiftpm:line -->
+`scripts/modules.py`. <!-- swiftpm:line -->
+Bazel is the only build, generated from `scripts/modules.py`. <!-- !swiftpm:line -->
 
 | Command | Does |
 |---|---|
 | `just test` | Build and run every test |
-| `just verify` | The tests under Bazel and under SwiftPM |
-| `just modules` | Regenerate `Package.swift` and every `BUILD.bazel` |
+| `just verify` | The tests under Bazel and under SwiftPM <!-- swiftpm:line --> |
+| `just modules` | Regenerate `Package.swift` and every `BUILD.bazel` <!-- swiftpm:line --> |
+| `just modules` | Regenerate every `BUILD.bazel` <!-- !swiftpm:line --> |
 | `just docs` | The DocC site into `.build/docs` |
 | `just bench` | The benchmarks (`Benchmarks/README.md`) <!-- benchmarks:line --> |
 | `just run` | The server on port 8080 <!-- server:line --> |
