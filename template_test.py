@@ -1254,7 +1254,7 @@ class TemplateCommandTests(unittest.TestCase):
         expected_sections = ["## Making decisions (*default*)", "Every shell command gets a timeout.",
                              "`tools/load-gate` (a Claude Code hook)", "## Building blocks", "### Pushing",
                              "### Code (*default*)", "### Tests (*default*)", "### Docs (*default*)",
-                             "### Git (*default*)", "Commit message style: `[main] - <summary>`, no trailers",
+                             "### Git (*default*)", "Commit message style: `[main] - <summary>`.",
                              "`humanizer` skill", "No history (\"previously\", \"renamed\")"]
         swift_only = ["## Module graph", "## API conventions", "### Seams and composition", "### What to run",
                       "### Adding a feature", "Mockable", "DocC", "just test"]
@@ -1283,7 +1283,7 @@ class TemplateCommandTests(unittest.TestCase):
         actual = json.loads((directory / ".claude" / "settings.json").read_text())
         self.assertEqual(actual["permissions"]["allow"], expected_allow)
         self.assertEqual(actual["hooks"], template_settings["hooks"])
-        self.assertEqual(actual["attribution"], {"commit": "", "pr": ""})
+        self.assertNotIn("attribution", actual)
 
     def test_blank_hooks_run_in_the_project(self):
         directory = self.render_blank("blank-hooks")
@@ -4718,15 +4718,6 @@ class BuildingBlocksTests(unittest.TestCase):
 
         actual = [hook["command"] for entry in settings["hooks"]["SessionStart"] for hook in entry["hooks"]]
         self.assertEqual(actual, [expected])
-
-    def test_settings_turn_off_claude_codes_commit_and_pr_attribution(self):
-        # AGENTS.md's Git section forbids trailers; an empty attribution keeps Claude Code from adding them.
-        expected = {"commit": "", "pr": ""}
-
-        settings = json.loads((TEMPLATE / ".claude" / "settings.json").read_text())
-
-        actual = settings["attribution"]
-        self.assertEqual(actual, expected)
 
 
 if __name__ == "__main__":

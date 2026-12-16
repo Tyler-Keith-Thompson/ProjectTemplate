@@ -27,7 +27,7 @@ owner has already decided.
 ## Layout
 
 ```
-.claude/settings.json            Claude Code's settings: no attribution, and the hooks below
+.claude/settings.json            Claude Code's settings: permissions, and the hooks below
 scripts/building_blocks.py       The SessionStart hook that lists the owner's libraries
 tools/load-gate                  The PreToolUse hook that holds builds while the machine is busy
 .template.json                   The project template's commit this project matches
@@ -841,9 +841,7 @@ library with none of that can skip this section.
 
 ### Git (*default*)
 
-- Commit message style: `[main] - <summary>`, no trailers (no co-author or session lines).
-  `.claude/settings.json` sets Claude Code's `attribution` to empty, so it adds none; leave out
-  any your session's instructions still ask for.
+- Commit message style: `[main] - <summary>`.
 - One commit per finished feature or fix, after its suites pass.
 - Never file bugs with third-party projects; record them locally.
 <!-- !blank:begin -->
