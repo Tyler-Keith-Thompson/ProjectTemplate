@@ -2629,6 +2629,96 @@ class TemplateCommandTests(unittest.TestCase):
 
         self.assertEqual(actual, expected)
 
+    def test_a_mutant_test_prints_the_tests_of_a_failing_bundles_result_bundle_zipped_or_not(self):
+        directory = self.render(self.scratch / "mutant-test-xcresult", "--library", "--mutation")
+        rule = (directory / "tools" / "mutant_test.bzl").read_text()
+        script = re.search(r'_SCRIPT = """(.*?)"""', rule, re.S).group(1)
+        # Stands in for xcrun: prints the result bundle it was given and its marker file.
+        tools = directory / "tools-bin"
+        tools.mkdir()
+        (tools / "xcrun").write_text('#!/bin/bash\nfor a in "$@"; do last="$a"; done\n'
+                                     'echo "{\\"bundle\\": \\"$(basename "$last")\\", \\"mark\\": \\"$(cat "$last/mark")\\"}"\n')
+        (tools / "xcrun").chmod(0o755)
+        # Stands in for a simulator bundle: writes no JUnit XML, leaves a result bundle among its
+        # undeclared outputs (zipped when ZIPPED is set, as the runner leaves it), and fails.
+        bundle = directory / "bundle"
+        bundle.write_text(
+            "#!/bin/bash\n"
+            'mkdir -p "$TEST_UNDECLARED_OUTPUTS_DIR/DemoTests.xcresult"\n'
+            'echo run > "$TEST_UNDECLARED_OUTPUTS_DIR/DemoTests.xcresult/mark"\n'
+            'if [ -n "${ZIPPED:-}" ]; then\n'
+            '  (cd "$TEST_UNDECLARED_OUTPUTS_DIR" && /usr/bin/ditto -c -k --keepParent DemoTests.xcresult DemoTests.xcresult.zip'
+            ' && rm -rf DemoTests.xcresult)\n'
+            "fi\n"
+            "exit 1\n")
+        bundle.chmod(0o755)
+        text = script.format(variable="DEMO_MUTANT", mutant=0, environment="", limit=10,
+                             bundles="//Tests/DemoTests:DemoTestsSimulator\t./bundle\t")
+        cases = {"a directory": {}}
+        if shutil.which("ditto"):
+            cases["a zip"] = {"ZIPPED": "1"}
+        expected = {name: (0, 'mutant_test: xcresult //Tests/DemoTests:DemoTestsSimulator\n'
+                              '{"bundle": "DemoTests.xcresult", "mark": "run"}\n\nmutant_test: end\n')
+                    for name in cases}
+        actual = {}
+
+        for name, variables in cases.items():
+            result = subprocess.run(["bash", "-c", text], cwd=directory, capture_output=True, text=True,
+                                    env={**os.environ, "TEST_TMPDIR": str(directory),
+                                         "PATH": f"{tools}:{os.environ['PATH']}", **variables})
+            block = re.search(r"^mutant_test: xcresult .*?^mutant_test: end\n", result.stdout, re.M | re.S)
+            actual[name] = (result.returncode, block.group(0) if block else result.stdout)
+
+        self.assertEqual(actual, expected)
+
+    def test_mutate_reads_a_simulator_bundles_catching_tests_from_its_result_bundle(self):
+        directory = self.render(self.scratch / "mutate-xcresult", "--library", "--mutation", "--simulator")
+        work = self.scratch / "mutate-xcresult-work"
+        logs = work / "modules" / "Greetings" / "bazel" / "bazel-testlogs" / "mutants" / "Greetings"
+        label = "//Tests/GreetingsTests:GreetingsTestsSimulator"
+        # xcresulttool's shape, as a hosted iOS run prints it: a parameterized test fails through its
+        # arguments, a plain one with a failure message, and passing cases and suites are left out.
+        tests = {"testNodes": [{"nodeType": "Test Plan", "result": "Failed", "children": [
+            {"nodeType": "Unit test bundle", "name": "GreetingsTests", "result": "Failed", "children": [
+                {"nodeType": "Test Suite", "name": "GreetingTests", "result": "Failed", "children": [
+                    {"nodeType": "Test Case", "name": "Shown in each scheme",
+                     "nodeIdentifier": "GreetingTests/shown(colorScheme:)", "result": "Failed", "children": [
+                         {"nodeType": "Arguments", "name": ".dark", "result": "Failed"},
+                         {"nodeType": "Arguments", "name": ".light", "result": "Passed"}]},
+                    {"nodeType": "Test Case", "name": "defaults()", "nodeIdentifier": "GreetingTests/defaults()",
+                     "result": "Failed", "children": [{"nodeType": "Failure Message", "name": "Expectation failed"}]},
+                    {"nodeType": "Test Case", "name": "passes()", "nodeIdentifier": "GreetingTests/passes()",
+                     "result": "Passed"}]},
+                {"nodeType": "Test Suite", "name": "OtherTests", "result": "Passed", "children": [
+                    {"nodeType": "Test Case", "name": "other()", "nodeIdentifier": "OtherTests/other()",
+                     "result": "Passed"}]}]}]}]}
+        cases = {
+            "caughtinsimulator": f"mutant_test: caught by {label} (exit 65)\nmutant_test: xml {label}\n"
+                                 f"mutant_test: end\nmutant_test: xcresult {label}\n{json.dumps(tests)}\n\n"
+                                 f"mutant_test: end\nmutant_test: output {label}\n",
+            "pastthelimit": f"mutant_test: caught by {label}, which ran past 120 s\nmutant_test: xml {label}\n"
+                            f"mutant_test: end\nmutant_test: output {label}\n",
+            "unreadable": f"mutant_test: caught by {label} (exit 1)\nmutant_test: xml {label}\nmutant_test: end\n"
+                          f"mutant_test: xcresult {label}\n\nmutant_test: end\n",
+        }
+        for name, text in cases.items():
+            (logs / name).mkdir(parents=True)
+            (logs / name / "test.log").write_text(text)
+        script = (
+            "import json, runpy, sys\n"
+            "sys.argv = ['scripts/mutate.py', 'Greetings']\n"
+            "mutate = runpy.run_path('scripts/mutate.py', run_name='mutate')\n"
+            f"print(json.dumps({{name: mutate['catchers']('Greetings', name) for name in {sorted(cases)!r}}}))\n"
+        )
+        expected = {"caughtinsimulator": {label: ["GreetingTests/defaults()", "GreetingTests/shown(colorScheme:)"]},
+                    "pastthelimit": {}, "unreadable": {}}
+
+        result = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True,
+                                env={**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work)})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), expected)
+
     def test_mutate_pins_the_failing_tests_of_a_junit_report_and_writes_them_into_each_mutants_target(self):
         directory = self.render(self.scratch / "mutate-pins", "--library", "--mutation", "--simulator")
         modules = directory / "scripts" / "modules.py"

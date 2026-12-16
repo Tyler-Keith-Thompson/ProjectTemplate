@@ -16,7 +16,9 @@ matches no Swift Testing test.
 It passes (the mutant is caught) when a bundle fails, crashes or runs past `limit` seconds, and fails
 (the mutant survived) when every bundle passes. Its log holds each failing bundle's JUnit XML between
 `mutant_test: xml <label>` and `mutant_test: end` lines, from which `scripts/mutate.py` reads the
-tests that caught it and pins them. A passing result is cached like any other test's, so a mutant
+tests that caught it and pins them. A simulator bundle's runner writes no JUnit XML but leaves a
+result bundle, whose tests xcresulttool prints between `mutant_test: xcresult <label>` and
+`mutant_test: end` lines. A passing result is cached like any other test's, so a mutant
 runs again only when something its bundles are built from changes (its tests, the code, the
 schemata, the pins), and then only its pinned tests. A survivor fails, so Bazel never caches it.
 """
@@ -25,13 +27,33 @@ _SCRIPT = """#!/bin/bash
 set -u
 export {variable}={mutant}
 {environment}
-# Runs bundle $1 with filter $2 (empty for every test), writing its JUnit XML to $3. Its status, or
-# 142 when it ran past the limit.
+# Runs bundle $1 with filter $2 (empty for every test), writing its JUnit XML to $3 and its other
+# outputs (a simulator runner's result bundle) to $3.outputs. Its status, or 142 when it ran past
+# the limit.
 run() {{
     if [ -n "$2" ]; then export TESTBRIDGE_TEST_ONLY="$2"; else unset TESTBRIDGE_TEST_ONLY; fi
-    # A report an earlier run left would otherwise be read as this one's.
-    rm -f "$3"
-    XML_OUTPUT_FILE="$3" perl -e 'alarm shift; exec @ARGV' {limit} "$1" > "$3.log" 2>&1
+    # A report or result bundle an earlier run left would otherwise be read as this one's.
+    rm -rf "$3" "$3.outputs" "$3.outputs.unzipped"
+    mkdir -p "$3.outputs"
+    TEST_UNDECLARED_OUTPUTS_DIR="$3.outputs" XML_OUTPUT_FILE="$3" \
+        perl -e 'alarm shift; exec @ARGV' {limit} "$1" > "$3.log" 2>&1
+}}
+# Prints the tests of bundle $2's result bundle in $1 (zipped, as the simulator's runner leaves it,
+# or not), as xcresulttool's JSON. The simulator's runner writes no JUnit XML, so this is where its
+# failing tests are named.
+results() {{
+    for bundle in "$1"/*.xcresult.zip "$1"/*.xcresult; do
+        [ -e "$bundle" ] || continue
+        if [ "${{bundle%.zip}}" != "$bundle" ]; then
+            mkdir -p "$1.unzipped"
+            /usr/bin/ditto -x -k "$bundle" "$1.unzipped" || continue
+            bundle="$1.unzipped/$(basename "${{bundle%.zip}}")"
+        fi
+        echo "mutant_test: xcresult $2"
+        xcrun xcresulttool get test-results tests --compact --path "$bundle" 2>/dev/null
+        echo
+        echo "mutant_test: end"
+    done
 }}
 caught() {{
     if [ "$1" -eq 142 ]; then
@@ -42,6 +64,7 @@ caught() {{
     echo "mutant_test: xml $2"
     cat "$3" 2>/dev/null
     echo "mutant_test: end"
+    results "$3.outputs" "$2"
     echo "mutant_test: output $2"
     tail -n 200 "$3.log"
     exit 0
