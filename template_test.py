@@ -2246,10 +2246,9 @@ class TemplateCommandTests(unittest.TestCase):
         """The shared simulator runner's script with `platform`'s placeholders filled (watchOS's unless
         given: the platform, its name, its runtime prefix, its simulator directory), and a stand-in `xcrun` on PATH that
         records each call in `calls` and plays a simulator: `runtimes` is what `simctl list runtimes`
-        prints, and `simctl spawn` prints `spawn_log` and exits `spawn_status`. With `host`, the test
-        names a host app, and a stand-in `xcodebuild` copies each xctestrun file it is given to
-        `xctestrun.<n>`, records `overlap` when two runs are inside it at once, then prints
-        `spawn_log` and exits `spawn_status`."""
+        prints. A stand-in `xcodebuild` copies each xctestrun file it is given to `xctestrun.<n>`,
+        records `overlap` when two runs are inside it at once, then prints `spawn_log` and exits
+        `spawn_status`. With `host`, the test names a host app."""
         bazel_name, name, runtime_prefix, simulator_directory = platform
         rendered = self.render(directory, "--library", "--simulator" if bazel_name == "ios" else f"--{bazel_name}")
         template = (rendered / "tools" / "apple_simulator" / "test_runner.template.sh").read_text()
@@ -2280,7 +2279,6 @@ class TemplateCommandTests(unittest.TestCase):
             '  "simctl create") sleep 1; udid=0A1B2C3D-0000-0000-0000-00000000000$(ls "$state" | grep -c created); '
             'touch "$state/created.$$"; echo "$3 ($udid) (Shutdown)" > "$state/device"; echo "$udid" ;;\n'
             '  "simctl bootstatus") ;;\n'
-            '  "simctl spawn") cat "$state/spawn.log"; exit "$(cat "$state/status")" ;;\n'
             '  *) ;;\n'
             "esac\n")
         xcrun.chmod(0o755)
@@ -2333,7 +2331,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(sum(call.startswith("simctl create") for call in calls), 1, calls)
         self.assertIn(f"simctl create bazel-watchos-test-{device_type.replace(' ', '-')}-27.2 {device_type} "
                       "com.apple.CoreSimulator.SimRuntime.watchOS-27-2", calls)
-        self.assertEqual(sum(call.startswith("simctl spawn") for call in calls), 3, calls)
+        self.assertEqual(sum(call.startswith("xcodebuild test-without-building") for call in calls), 3, calls)
         self.assertFalse(any(call.startswith("simctl shutdown") for call in calls), calls)
 
     def test_the_watch_runner_says_how_to_install_a_missing_runtime(self):
@@ -2364,9 +2362,11 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn(f"simctl create bazel-visionos-test-{device_type.replace(' ', '-')}-27.2 {device_type} "
                       "com.apple.CoreSimulator.SimRuntime.xrOS-27-2", calls)
         self.assertIn("simctl list devices visionOS 27.2", calls)
-        spawn = [call for call in calls if call.startswith("simctl spawn")][0]
-        self.assertIn(str(directory / "Developer" / "Platforms" / "XRSimulator.platform" / "Developer" / "Library"
-                          / "Xcode" / "Agents" / "xctest"), spawn)
+        xctestrun = plistlib.loads(next(directory.glob("xctestrun.*")).read_bytes())["Demo"]
+        self.assertEqual(xctestrun["TestHostPath"], "__PLATFORMS__/XRSimulator.platform/Developer/Library/Xcode/Agents/xctest")
+        self.assertEqual(xctestrun["TestingEnvironmentVariables"]["DYLD_FALLBACK_FRAMEWORK_PATH"],
+                         str(directory / "Developer" / "Platforms" / "XRSimulator.platform" / "Developer" / "Library"
+                             / "Frameworks"))
 
     def test_a_hosted_run_writes_an_xctestrun_with_the_module_the_environment_and_grouped_filters(self):
         directory = self.scratch / "hosted-runner"
@@ -2425,21 +2425,27 @@ class TemplateCommandTests(unittest.TestCase):
         calls = (directory / "calls").read_text().splitlines()
         self.assertIn("simctl list devices iOS 27.2", calls)
 
-    def test_a_hostless_run_hands_bazels_outputs_directory_to_the_simulator(self):
+    def test_a_hostless_run_has_the_agent_host_it_and_leaves_a_result_bundle_in_bazels_outputs(self):
         directory = self.scratch / "hostless-outputs"
         script, environment = self.watch_runner(
             directory, f"Watch Outputs {os.getpid()}", "watchOS 27.2 (27.2) - com.apple.CoreSimulator.SimRuntime.watchOS-27-2",
             "✔ Test run with 1 test in 1 suite passed after 0.002 seconds.\n")
-        xcrun = directory / "bin" / "xcrun"
-        xcrun.write_text(xcrun.read_text().replace(
-            '"simctl spawn") ', '"simctl spawn") env | grep ^SIMCTL_CHILD_ > "$state/child_env"; '))
+        outputs = directory / "outputs"
+        outputs.mkdir()
 
         result = subprocess.run(["bash", str(script)], capture_output=True, text=True,
-                                env={**environment, "TEST_UNDECLARED_OUTPUTS_DIR": str(directory / "outputs")})
+                                env={**environment, "TEST_UNDECLARED_OUTPUTS_DIR": str(outputs)})
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"SIMCTL_CHILD_TEST_UNDECLARED_OUTPUTS_DIR={directory / 'outputs'}",
-                      (directory / "child_env").read_text().splitlines())
+        xctestrun = plistlib.loads(next(directory.glob("xctestrun.*")).read_bytes())["Demo"]
+        self.assertEqual(xctestrun["TestHostPath"], "__PLATFORMS__/WatchSimulator.platform/Developer/Library/Xcode/Agents/xctest")
+        self.assertFalse(xctestrun["IsAppHostedTestBundle"])
+        variables = xctestrun["TestingEnvironmentVariables"]
+        self.assertEqual(variables["TEST_UNDECLARED_OUTPUTS_DIR"], str(outputs))
+        self.assertNotIn("DYLD_INSERT_LIBRARIES", variables)
+        self.assertNotIn("XCInjectBundleInto", variables)
+        call = [line for line in (directory / "calls").read_text().splitlines() if line.startswith("xcodebuild")][0]
+        self.assertIn(f"-resultBundlePath {outputs}/Demo.xcresult", call)
 
     def test_hosted_runs_on_one_simulator_take_turns_for_the_whole_run(self):
         directory = self.scratch / "hosted-runner-turns"
@@ -2480,7 +2486,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("waited 2s", result.stdout + result.stderr)
         self.assertFalse(any(line.startswith("xcodebuild") for line in (directory / "calls").read_text().splitlines()))
 
-    def test_a_hostless_run_passes_the_filter_to_the_agent_and_notes_a_skip_it_cant_honour(self):
+    def test_a_hostless_run_filters_and_skips_through_its_xctestrun(self):
         directory = self.scratch / "hostless-filter"
         script, environment = self.watch_runner(
             directory, f"Watch Filter {os.getpid()}", "watchOS 27.2 (27.2) - com.apple.CoreSimulator.SimRuntime.watchOS-27-2",
@@ -2490,9 +2496,9 @@ class TemplateCommandTests(unittest.TestCase):
                                 env={**environment, "TESTBRIDGE_TEST_ONLY": "Suite/one(),-Other"})
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        spawn = [line for line in (directory / "calls").read_text().splitlines() if line.startswith("simctl spawn")][0]
-        self.assertIn("-XCTest Suite/one() ", spawn)
-        self.assertIn("ignoring --test_filter's -Other", result.stderr)
+        xctestrun = plistlib.loads(next(directory.glob("xctestrun.*")).read_bytes())["Demo"]
+        self.assertEqual(xctestrun["OnlyTestingIdentifiers"]["suites"], [{"name": "Suite", "testFunctions": ["one()"]}])
+        self.assertEqual(xctestrun["SkipTestingIdentifiers"]["suites"], [{"name": "Other"}])
 
     def test_the_tvos_runner_says_how_to_install_a_missing_runtime(self):
         directory = self.scratch / "tv-runner-no-runtime"
@@ -2732,6 +2738,7 @@ class TemplateCommandTests(unittest.TestCase):
         work = self.scratch / "mutate-xcresult-work"
         logs = work / "modules" / "Greetings" / "bazel" / "bazel-testlogs" / "mutants" / "Greetings"
         label = "//Tests/GreetingsTests:GreetingsTestsSimulator"
+        watch = "//Tests/GreetingsTests:GreetingsTestsWatchSimulator"
         # xcresulttool's shape, as a hosted iOS run prints it: a parameterized test fails through its
         # arguments, a plain one with a failure message, and passing cases and suites are left out.
         tests = {"testNodes": [{"nodeType": "Test Plan", "result": "Failed", "children": [
@@ -2752,6 +2759,10 @@ class TemplateCommandTests(unittest.TestCase):
             "caughtinsimulator": f"mutant_test: caught by {label} (exit 65)\nmutant_test: xml {label}\n"
                                  f"mutant_test: end\nmutant_test: xcresult {label}\n{json.dumps(tests)}\n\n"
                                  f"mutant_test: end\nmutant_test: output {label}\n",
+            # A hostless watchOS bundle's run leaves the same result bundle, the agent as its host.
+            "caughtonthewrist": f"mutant_test: caught by {watch} (exit 65)\nmutant_test: xml {watch}\n"
+                                f"mutant_test: end\nmutant_test: xcresult {watch}\n{json.dumps(tests)}\n"
+                                f"mutant_test: end\nmutant_test: output {watch}\n",
             "pastthelimit": f"mutant_test: caught by {label}, which ran past 120 s\nmutant_test: xml {label}\n"
                             f"mutant_test: end\nmutant_test: output {label}\n",
             "unreadable": f"mutant_test: caught by {label} (exit 1)\nmutant_test: xml {label}\nmutant_test: end\n"
@@ -2767,6 +2778,7 @@ class TemplateCommandTests(unittest.TestCase):
             f"print(json.dumps({{name: mutate['catchers']('Greetings', name) for name in {sorted(cases)!r}}}))\n"
         )
         expected = {"caughtinsimulator": {label: ["GreetingTests/defaults()", "GreetingTests/shown(colorScheme:)"]},
+                    "caughtonthewrist": {watch: ["GreetingTests/defaults()", "GreetingTests/shown(colorScheme:)"]},
                     "pastthelimit": {}, "unreadable": {}}
 
         result = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True,
