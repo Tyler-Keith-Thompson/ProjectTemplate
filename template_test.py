@@ -2107,6 +2107,24 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn(f"watch-smoke:\n    {{{{BAZEL}}}} test //Apps/{NAME}WatchLaunchTests",
                       (directory / "justfile").read_text())
 
+    def test_an_app_with_watchos_provisions_and_picks_the_watch_apps_own_profile_before_building(self):
+        directory = self.render(self.scratch / "watchos-app-phone", "--app", "--watchos")
+
+        justfile = (directory / "justfile").read_text()
+        watch = (directory / "Apps" / f"{NAME}Watch" / "BUILD.bazel").read_text()
+        iphone = (directory / "Apps" / NAME / "BUILD.bazel").read_text()
+
+        self.assertIn('{{PHONE_BUNDLE_ID}} "{{udid}}" {{PHONE_BUNDLE_ID}}.watchkitapp\n', justfile)
+        picked = 'watch_profile=$(bash {{PROJECT_ROOT}}/tools/iphone/signing-profile.sh {{PHONE_BUNDLE_ID}}.watchkitapp "$udid")\n'
+        self.assertEqual(justfile.count(picked), 2)
+        for recipe in ["phone-install udid", "phone-install-release udid"]:
+            body = justfile[justfile.index(recipe):]
+            self.assertLess(body.index(picked), body.index("build "), recipe)
+            self.assertLess(body.index('--define=watch_signing_profile="$watch_profile"'), body.index("build "), recipe)
+        self.assertIn('":device_wildcard_profile": "//Apps/' + NAME + ':wildcard_provisioning_profile",', watch)
+        self.assertIn('define_values = {"watch_signing_profile": "wildcard"},', watch)
+        self.assertNotIn("visibility", iphone.split('name = "device_wildcard_profile",')[1])
+
     def test_only_an_app_with_watchos_gets_the_watch_app(self):
         cases = [("watch-app-plain", ["--app"]), ("watch-app-library", ["--library", "--watchos"])]
         for label, flags in cases:
@@ -2115,6 +2133,8 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertFalse((directory / "Apps" / f"{NAME}Watch").exists(), flags)
             self.assertNotIn("watchkitapp", (directory / "AGENTS.md").read_text(), flags)
             self.assertNotIn("run-watch", (directory / "justfile").read_text(), flags)
+            self.assertNotIn("watch_signing_profile", (directory / "justfile").read_text(), flags)
+            self.assertNotIn("watchkitapp", (directory / "justfile").read_text(), flags)
 
     def test_check_refuses_a_watch_app_out_of_step_with_watchos_minimum(self):
         directory = self.render(self.scratch / "watch-app-minimum", "--app", "--watchos")

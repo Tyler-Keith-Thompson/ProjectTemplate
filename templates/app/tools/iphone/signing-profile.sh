@@ -4,7 +4,13 @@
 # `wildcard` for "iOS Team Provisioning Profile: *". Xcode's automatic signing makes the first, but
 # signs with the second instead when the team already has it and the app needs no capability, so
 # either can be the one that holds the iPhone. The bundle identifier's comes first when both do.
-# Fails, saying so, when neither includes the iPhone.
+# Fails, naming both, when neither includes the iPhone.
+#
+# The phone recipes ask it for the iPhone app and, when the app embeds a watch app, once more for
+# that (<bundle identifier>.watchkitapp), whose profile Xcode picks on its own: an iPhone app with a
+# capability gets its own profile while a watch app without one takes the wildcard. That answer is
+# the watch app's watch_signing_profile define. Xcode's team profiles hold every
+# device the team registered, so one that includes the iPhone is current for the paired watch too.
 #
 # usage: signing-profile.sh <bundle identifier> [udid]
 set -euo pipefail
@@ -29,5 +35,6 @@ for profile in "$HOME"/Library/Developer/Xcode/UserData/Provisioning\ Profiles/*
 done
 
 [[ -n "$found" ]] && { echo "$found"; exit 0; }
+echo "Neither \"iOS Team Provisioning Profile: $identifier\" nor \"iOS Team Provisioning Profile: *\" is on this Mac with this iPhone in it." >&2
 echo "No provisioning profile includes this iPhone ($udid). Run just phone-provision first." >&2
 exit 1

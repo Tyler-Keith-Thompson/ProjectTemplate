@@ -26,9 +26,11 @@ watchos_application(
     bundle_id = "com.example.projectname.watchkitapp",
     infoplists = ["Info.plist"],
     minimum_os_version = "11.0",
-    # The simulator runs apps unsigned; a device build signs as the iPhone app does (its BUILD.bazel).
+    # The simulator runs apps unsigned. A device build signs with the profile its own
+    # --define=watch_signing_profile names, which can differ from the iPhone app's: Xcode gives an
+    # iPhone app with a capability its own profile, and a watch app without one the wildcard.
     provisioning_profile = select({
-        "//Apps/ProjectName:device_wildcard_profile": "//Apps/ProjectName:wildcard_provisioning_profile",
+        ":device_wildcard_profile": "//Apps/ProjectName:wildcard_provisioning_profile",
         "@build_bazel_apple_support//constraints:device": ":provisioning_profile",
         "//conditions:default": None,
     }),
@@ -40,9 +42,20 @@ watchos_application(
     deps = [":ProjectNameWatchAppLibrary"],
 )
 
-# Xcode's automatic signing makes it with the iPhone app's (`just phone-provision`).
+# Xcode's automatic signing makes it, or signs with the team's wildcard instead, when it builds the
+# iPhone app (`just phone-provision`). `just phone-install` asks tools/iphone/signing-profile.sh
+# which of the two holds the iPhone, for <bundle_id> here, and passes it as
+# --define=watch_signing_profile=app or wildcard.
 local_provisioning_profile(
     name = "provisioning_profile",
     profile_name = "iOS Team Provisioning Profile: com.example.projectname.watchkitapp",
     tags = ["manual"],
+)
+
+# A device build given --define=watch_signing_profile=wildcard. It specializes the device
+# constraint, so the select above takes it over that one.
+config_setting(
+    name = "device_wildcard_profile",
+    constraint_values = ["@build_bazel_apple_support//constraints:device"],
+    define_values = {"watch_signing_profile": "wildcard"},
 )

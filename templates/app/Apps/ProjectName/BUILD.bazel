@@ -70,5 +70,4 @@ config_setting(
     name = "device_wildcard_profile",
     constraint_values = ["@build_bazel_apple_support//constraints:device"],
     define_values = {"signing_profile": "wildcard"},
-    visibility = ["//Apps/ProjectNameWatch:__pkg__"],  # watchos:line
 )

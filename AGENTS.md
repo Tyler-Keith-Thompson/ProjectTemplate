@@ -433,6 +433,11 @@ modules, which build on services, which hold no UI (Seams and composition, below
   `WATCHOS_MINIMUM` (`just modules` checks). A service it uses lists its test target in
   `WATCH_SIMULATOR_TESTS`, so its tests run in the watch simulator and build for watch devices.
   `just watch-smoke` runs a test inside the launched app, which proves it installs and starts.
+  On a device the watch app's profile is picked separately from the iPhone app's and passed as
+  `--define=watch_signing_profile=app|wildcard`, since an iPhone app with a capability gets its own
+  profile while a watch app with none usually gets the team's wildcard. `just phone-provision`
+  names the watch app's profile, or says how to make one, and `just phone-install` stops before
+  building when there is none.
 <!-- watchos:end -->
 - **On an iPhone**: `just phone-provision` once per new iPhone (Developer Mode on, the Mac trusted),
   then `just phone-install` (debug, with the debug drawer) or `just phone-install-release`. A device
