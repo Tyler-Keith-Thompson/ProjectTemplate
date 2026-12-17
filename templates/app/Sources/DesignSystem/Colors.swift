@@ -8,7 +8,16 @@ extension Color {
     // A dynamic UIColor resolves against each trait collection, so one token follows light and
     // dark mode wherever it is drawn.
     fileprivate init(light: UInt32, dark: UInt32) {
+        // watchos:begin
+        //| #if os(watchOS)
+        //| // watchOS draws every app dark and has no dynamic UIColor, so the dark value is the token.
+        //| self.init(uiColor: UIColor(hex: dark))
+        //| #else
+        // watchos:end
         self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
+        // watchos:begin
+        //| #endif
+        // watchos:end
     }
 }
 

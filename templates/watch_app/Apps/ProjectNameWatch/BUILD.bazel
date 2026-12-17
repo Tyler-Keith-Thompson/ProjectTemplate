@@ -9,6 +9,7 @@ swift_library(
     module_name = "ProjectNameWatchApp",
     target_compatible_with = ["@platforms//os:watchos"],
     deps = [
+        "//Sources/DesignSystem",
         "//Sources/GreetingService",
         "//Sources/Greetings",
         "@swiftpkg_afluent//:Afluent",

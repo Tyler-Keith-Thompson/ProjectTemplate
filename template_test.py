@@ -2134,6 +2134,9 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertNotIn("watchkitapp", (directory / "AGENTS.md").read_text(), flags)
             self.assertNotIn("run-watch", (directory / "justfile").read_text(), flags)
             self.assertNotIn("watch_signing_profile", (directory / "justfile").read_text(), flags)
+            self.assertNotIn("WATCH_MODULES", (directory / "scripts" / "modules.py").read_text(), flags)
+            self.assertNotIn("os(watchOS)", (directory / "Sources" / "DesignSystem" / "Colors.swift").read_text()
+                             if (directory / "Sources" / "DesignSystem").exists() else "", flags)
             self.assertNotIn("watchkitapp", (directory / "justfile").read_text(), flags)
 
     def test_check_refuses_a_watch_app_out_of_step_with_watchos_minimum(self):
@@ -2146,6 +2149,60 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"//Apps/{NAME}Watch:{NAME}Watch's minimum_os_version is 12.0 but WATCHOS_MINIMUM is 11.0",
                       result.stderr)
+
+    def test_an_app_with_watchos_builds_design_system_for_watchos_too_and_the_watch_app_draws_with_it(self):
+        directory = self.render(self.scratch / "watch-app-design", "--app", "--watchos")
+
+        design = (directory / "Sources" / "DesignSystem" / "BUILD.bazel").read_text()
+        feature = (directory / "Sources" / "GreetingFeature" / "BUILD.bazel").read_text()
+        watch = (directory / "Apps" / f"{NAME}Watch" / "BUILD.bazel").read_text()
+        view = (directory / "Apps" / f"{NAME}Watch" / "WatchGreetingView.swift").read_text()
+        colors = (directory / "Sources" / "DesignSystem" / "Colors.swift").read_text()
+        package = (directory / "Package.swift").read_text()
+        umbrella = "".join(path.read_text() for path in (directory / "Sources" / NAME).glob("*.swift"))
+        root = (directory / "BUILD.bazel").read_text()
+
+        self.assertIn('        "@platforms//os:ios": [],\n        "@platforms//os:watchos": [],\n'
+                      '        "//conditions:default": ["@platforms//:incompatible"],\n', design)
+        self.assertIn('target_compatible_with = ["@platforms//os:ios"],', feature)
+        self.assertIn('"//Sources/DesignSystem",', watch)
+        self.assertIn("import DesignSystem", view)
+        self.assertIn(".font(.titleBold)", view)
+        self.assertIn("#if os(watchOS)\n        // watchOS draws every app dark", colors)
+        self.assertNotIn("DesignSystem", package)
+        self.assertNotIn("DesignSystem", umbrella)
+        self.assertNotIn("DesignSystem", root)
+
+    def test_check_refuses_a_watch_target_on_an_ios_only_module_naming_it(self):
+        directory = self.render(self.scratch / "watch-app-ios-only", "--app", "--watchos")
+        build = directory / "Apps" / f"{NAME}Watch" / "BUILD.bazel"
+        build.write_text(build.read_text().replace('"//Sources/DesignSystem",', '"//Sources/DesignSystem",\n        "//Sources/GreetingFeature",'))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"//Apps/{NAME}Watch:{NAME}WatchAppLibrary builds for watchOS but depends on GreetingFeature, "
+                      "which IOS_MODULES builds for iOS alone: add GreetingFeature to WATCH_MODULES", result.stderr)
+
+    def test_check_refuses_a_watch_module_outside_ios_modules_or_on_an_ios_only_module(self):
+        directory = self.render(self.scratch / "watch-module-tables", "--app", "--watchos")
+        modules = directory / "scripts" / "modules.py"
+        build = directory / "Apps" / f"{NAME}Watch" / "BUILD.bazel"
+        original = modules.read_text()
+        # The watch app leaves DesignSystem, so only the table's own rule can refuse it.
+        build.write_text(build.read_text().replace('        "//Sources/DesignSystem",\n', ""))
+        cases = [
+            ('WATCH_MODULES = ["DesignSystem", "GreetingService"]', "WATCH_MODULES names GreetingService, which isn't in IOS_MODULES"),
+            ('WATCH_MODULES = ["GreetingFeature"]',
+             "GreetingFeature is in WATCH_MODULES and depends on the iOS module DesignSystem, so DesignSystem must be in WATCH_MODULES too"),
+        ]
+        for table, expected in cases:
+            modules.write_text(original.replace('WATCH_MODULES = ["DesignSystem"]', table))
+
+            result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+            self.assertNotEqual(result.returncode, 0, table)
+            self.assertIn(expected, result.stderr)
 
     def test_bootstrap_takes_watchos_for_the_library_and_app_types_alone(self):
         cases = [(["--app", "--tvos"], "--tvos applies to the library type only"),

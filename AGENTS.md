@@ -426,8 +426,10 @@ modules, which build on services, which hold no UI (Seams and composition, below
   runner of the project's own takes `pre_action = "//tools/ui_test:uninstall_apps"`.
 <!-- watchos:begin -->
 - **The Apple Watch app** (`Apps/ProjectNameWatch`) is a single-target watchOS app that the iPhone
-  app embeds (its `watch_application`). It uses the iPhone app's services, but its screen is its
-  own: `IOS_MODULES` build for iOS alone, so that screen lives in the app until it has more. Its
+  app embeds (its `watch_application`). It uses the iPhone app's services and `DesignSystem`'s
+  tokens, but its screen is its own and lives in the app until it has more. A SwiftUI module the
+  watch app uses goes in `IOS_MODULES` and in `WATCH_MODULES` (`scripts/modules.py`), which builds it
+  for watchOS as well; `just modules` refuses a watch target that depends on any other iOS module. Its
   bundle ID is the iPhone app's with `.watchkitapp` after it, and its Info.plist names the iPhone
   app's in `WKCompanionAppBundleIdentifier`: change all three together. It builds at
   `WATCHOS_MINIMUM` (`just modules` checks). A service it uses lists its test target in

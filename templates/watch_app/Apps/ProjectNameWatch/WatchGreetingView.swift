@@ -1,11 +1,12 @@
 import Afluent
 import DependencyInjection
+import DesignSystem
 import GreetingService
 import Greetings
 import SwiftUI
 
-// It lives in the app rather than a feature module because scripts/modules.py builds feature
-// modules for iOS alone (IOS_MODULES); move it into a module once the watch has more than one screen.
+// It lives in the app rather than a feature module until the watch has more than one screen; that
+// module then goes in IOS_MODULES and WATCH_MODULES (scripts/modules.py), as DesignSystem does.
 
 /// The watch's one screen: the greeting the service gives for a fixed name.
 struct WatchGreetingView: View {
@@ -38,8 +39,11 @@ struct WatchGreetingView: View {
                 .accessibilityLabel("Loading the greeting")
         case .greeting(let text):
             Text(text)
+                .font(.titleBold)
+                .foregroundStyle(Color.textPrimary)
         case .failed:
             Text("No greeting")
+                .font(.bodyRegular)
         }
     }
 }
