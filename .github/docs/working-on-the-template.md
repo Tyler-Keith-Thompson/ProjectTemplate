@@ -102,6 +102,9 @@ The template repository runs no CI, so these local checks are all that stands be
    - after touching `tools/apple_simulator`, a `tools/<platform>` runner, the watchOS, tvOS or
      visionOS tables or the simulator code in `scripts/mutate.py`, `--library --watchos --tvos
      --visionos` and `--library --watchos --simulator --mutation`;
+   - after touching `templates/watch_app`, `templates/watchos` or anything marked `watchos` in the
+     app type's files, `--app --watchos`, then `just test` (the watch simulator and device runs and
+     the hosted launch test) and `just run-watch` there;
    - after touching `templates/android` or the lowercase path renaming in bootstrap.sh,
      `--library --android`, then `just android-test` there;
    - after touching `templates/windows` or the Windows tables in `scripts/modules.py`,

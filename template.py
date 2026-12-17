@@ -255,8 +255,9 @@ def bootstrap_source(commit, scratch):
     return (source / "bootstrap.sh").read_text()
 
 
-def render(commit, stamp, scratch, variant=""):
-    """The template at `commit`, rendered with the stamp's name and options; returns its directory."""
+def render(commit, stamp, scratch, variant="", hint=None):
+    """The template at `commit`, rendered with the stamp's name and options; returns its directory.
+    `hint`, when given, follows bootstrap.sh's own message if the render fails."""
     if "--render-only" not in bootstrap_source(commit, scratch):
         sys.exit(f"The template at {commit[:12]} predates --render-only; stamp the project at a later commit")
     bootstrap = scratch / f"template-{commit[:12]}" / "bootstrap.sh"
@@ -264,7 +265,8 @@ def render(commit, stamp, scratch, variant=""):
     result = subprocess.run(["bash", str(bootstrap), "--render-only", *options(stamp), stamp["name"], str(rendered)],
                             capture_output=True, text=True)
     if result.returncode != 0:
-        sys.exit(f"Rendering the template at {commit[:12]} failed:\n{result.stderr.strip()}")
+        sys.exit(f"Rendering the template at {commit[:12]} failed:\n{result.stderr.strip()}"
+                 + (f"\n{hint}" if hint else ""))
     return rendered
 
 
@@ -683,7 +685,7 @@ TYPES = (*SWIFT_TYPES, "blank")
 TYPE_ONLY = {"benchmarks": SWIFT_TYPES, "mutation": SWIFT_TYPES, "fuzz": SWIFT_TYPES, "differential": SWIFT_TYPES,
              "compilation": SWIFT_TYPES,
              "wasm": ("library", "embedded"), "explore": ("library",), "views": ("library",), "examples": ("library",), "ios": ("library", "server"), "simulator": ("library", "server"),
-             "watchos": ("library",), "tvos": ("library",), "visionos": ("library",), "android": ("library",), "windows": ("library",),
+             "watchos": ("library", "app"), "tvos": ("library",), "visionos": ("library",), "android": ("library",), "windows": ("library",),
              # Firmware, MCP servers and apps throw rather than trap.
              "performance": ("library", "server"), "fly": ("server",), "database": ("server",),
              # The workflows run in Linux containers; an iOS app's tests need a Mac.
@@ -745,7 +747,12 @@ def add(arguments):
                      f"{', '.join('--' + feature for feature in unknown)}; run ./template.py update first")
         with_options = dict(stamp, **{feature: True for feature in new_features})
         base = render(commit, stamp, scratch)
-        new = render(commit, with_options, scratch, variant=added)
+        # An option this template.py allows for the type may be one the stamped commit's bootstrap.sh
+        # refused for it (--watchos for an app, say).
+        new = render(commit, with_options, scratch, variant=added,
+                     hint=f"The template at {commit[:12]} may not take {', '.join('--' + f for f in new_features)} "
+                          f"for the {stamp['type']} type yet: run ./template.py update {arguments.project} first, "
+                          "then add again.")
         swift_note = follow_project_swift(project, base, new)
         report = merge(project, base, new, f"template {commit[:12]}", f"template {commit[:12]} {added}", commit)
     regenerate = regenerate_modules(project, report)

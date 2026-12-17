@@ -34,6 +34,22 @@ system_sdk.configure_sdks(names = [
     "iPhoneSimulator",
 ])
 # library:end
+# app:begin
+# watchos:begin
+#|
+#| # rules_swift reads the modules of the macOS and iOS SDKs alone unless the root module names more,
+#| # and analysis of a watchOS target (the watch app, its tests) fails without its SDK ("doesn't match
+#| # this configuration").
+#| system_sdk = use_extension("@rules_swift//swift:extensions.bzl", "system_sdk")
+#| system_sdk.configure_sdks(names = [
+#|     "MacOSX",
+#|     "WatchOS",
+#|     "WatchSimulator",
+#|     "iPhoneOS",
+#|     "iPhoneSimulator",
+#| ])
+# watchos:end
+# app:end
 
 # ── Xcode project generation ─────────────────────────────────────────
 # Bazel is the build system, but the package still has to be workable in Xcode (debugger,

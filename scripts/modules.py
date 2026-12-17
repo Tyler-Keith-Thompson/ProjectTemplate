@@ -183,7 +183,10 @@ SIMULATOR_TESTS = []
 # --watchos, --tvos and --visionos ship. A target in PERFORMANCE_TESTS too takes only its debug
 # tests into the simulator.
 WATCH_SIMULATOR_TESTS = []  # !watchos:line
-#| WATCH_SIMULATOR_TESTS = ["GreetingsTests"]  # watchos:line
+# watchos:begin
+#| WATCH_SIMULATOR_TESTS = ["GreetingsTests"]  # !app:line
+#| WATCH_SIMULATOR_TESTS = ["GreetingServiceTests"]  # app:line
+# watchos:end
 TVOS_SIMULATOR_TESTS = []  # !tvos:line
 #| TVOS_SIMULATOR_TESTS = ["GreetingsTests"]  # tvos:line
 VISIONOS_SIMULATOR_TESTS = []  # !visionos:line
@@ -540,7 +543,10 @@ PLATFORMS = '[.macOS(.v15), .iOS(.v18), .tvOS(.v18), .watchOS(.v11), .visionOS(.
 #| PLATFORMS = '[.macOS(.v15)]'  # server:line
 #| PLATFORMS = '[.macOS(.v15)]'  # embedded:line
 #| PLATFORMS = '[.macOS(.v15)]'  # mcp:line
-#| PLATFORMS = '[.macOS(.v15), .iOS(.v18)]'  # app:line
+# app:begin
+#| PLATFORMS = '[.macOS(.v15), .iOS(.v18)]'  # !watchos:line
+#| PLATFORMS = '[.macOS(.v15), .iOS(.v18), .watchOS(.v11)]'  # watchos:line
+# app:end
 MACOS_MINIMUM = "15.0"
 
 # The Swift the project builds with. SWIFT is the floor: every manifest's swift-tools-version, CI's
@@ -925,6 +931,23 @@ def check():
         assert host.group(1) == minimum, (
             f"tools/{platform}:test_host's minimum_os_version is {host.group(1)} but "
             f"{apple_simulator_minimum_name(platform)} is {minimum}: keep the two in step")
+    # app:begin
+    # watchos:begin
+    #| # The Apple Watch app (the app type's --watchos) and its launch test build at WATCHOS_MINIMUM.
+    #| for directory, _, files in os.walk(os.path.join(ROOT, "Apps")):
+    #|     if "BUILD.bazel" not in files:
+    #|         continue
+    #|     with open(os.path.join(directory, "BUILD.bazel")) as file:
+    #|         text = file.read()
+    #|     for rule, name, version in re.findall(
+    #|             r'^(watchos_application|watchos_unit_test)\(\n    name = "([^"]+)",.*?minimum_os_version = "([^"]+)"',
+    #|             text, re.S | re.M):
+    #|         package = os.path.relpath(directory, ROOT)
+    #|         assert version == WATCHOS_MINIMUM, (
+    #|             f"//{package}:{name}'s minimum_os_version is {version} but WATCHOS_MINIMUM is {WATCHOS_MINIMUM}: "
+    #|             "keep the two in step")
+    # watchos:end
+    # app:end
     platform_tests = sorted({name for _, _, table, _, _ in apple_simulator_platforms() for name in table})
     if platform_tests:
         with open(os.path.join(ROOT, ".bazelrc")) as file:

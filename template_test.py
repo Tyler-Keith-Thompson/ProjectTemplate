@@ -2060,6 +2060,110 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("--watchos doesn't apply to the server type", result.stderr)
 
+    def test_add_watchos_to_an_app_gives_a_fresh_render_with_the_watch_app_plus_the_project_edits(self):
+        project = self.project("add-watchos-app", {"type": "app", "ci": False}, "--app")
+        self.own_edits(project)
+        expected = self.render(self.scratch / "expected-watchos-app", "--app", "--watchos")
+        agents = expected / "AGENTS.md"
+        agents.write_text(agents.read_text().replace(PLACEHOLDER, DESCRIPTION))
+        (expected / "Sources" / "Greetings" / "Farewell.swift").write_text("public let farewell = \"Goodbye\"\n")
+
+        result = self.template_py("add", str(project), "--watchos")
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        actual, wanted = tree(project), tree(expected)
+        self.assertEqual(sorted(actual), sorted(wanted))
+        for path in sorted(wanted):
+            self.assertEqual(actual[path], wanted[path], path)
+        self.assertIn("tools/watchos/BUILD.bazel", actual)
+        self.assertIn("tools/apple_simulator/test_host/BUILD.bazel", actual)
+        self.assertIn(f"Apps/{NAME}Watch/BUILD.bazel", actual)
+        self.assertIn(b'WATCH_SIMULATOR_TESTS = ["GreetingServiceTests"]', actual["scripts/modules.py"])
+        self.assertTrue(json.loads((project / ".template.json").read_text())["watchos"])
+
+    def test_an_app_with_watchos_embeds_a_companion_watch_app_and_tests_its_service_in_the_watch_simulator(self):
+        directory = self.render(self.scratch / "watchos-app", "--app", "--watchos")
+        lower = NAME.lower()
+
+        watch = (directory / "Apps" / f"{NAME}Watch" / "BUILD.bazel").read_text()
+        plist = (directory / "Apps" / f"{NAME}Watch" / "Info.plist").read_text()
+        iphone = (directory / "Apps" / NAME / "BUILD.bazel").read_text()
+        launch = (directory / "Apps" / f"{NAME}WatchLaunchTests" / "BUILD.bazel").read_text()
+        service = (directory / "Tests" / "GreetingServiceTests" / "BUILD.bazel").read_text()
+        modules = (directory / "scripts" / "modules.py").read_text()
+
+        self.assertIn(f'bundle_id = "com.example.{lower}.watchkitapp",', watch)
+        self.assertIn('minimum_os_version = "11.0",', watch)
+        self.assertIn(f"<key>WKCompanionAppBundleIdentifier</key>\n\t<string>com.example.{lower}</string>", plist)
+        self.assertIn(f'bundle_id = "com.example.{lower}",', iphone)
+        self.assertIn(f'watch_application = "//Apps/{NAME}Watch",', iphone)
+        self.assertIn(f'test_host = "//Apps/{NAME}Watch",', launch)
+        self.assertIn('runner = "//tools/watchos:runner",', launch)
+        self.assertIn('name = "GreetingServiceTestsWatchSimulator",', service)
+        self.assertIn('name = "GreetingServiceTestsWatchDevice",', service)
+        self.assertIn("PLATFORMS = '[.macOS(.v15), .iOS(.v18), .watchOS(.v11)]'", modules)
+        self.assertIn('"WatchSimulator",', (directory / "MODULE.bazel").read_text())
+        self.assertIn(f"run-watch:\n    {{{{BAZEL}}}} run //Apps/{NAME}Watch", (directory / "justfile").read_text())
+        self.assertIn(f"watch-smoke:\n    {{{{BAZEL}}}} test //Apps/{NAME}WatchLaunchTests",
+                      (directory / "justfile").read_text())
+
+    def test_only_an_app_with_watchos_gets_the_watch_app(self):
+        cases = [("watch-app-plain", ["--app"]), ("watch-app-library", ["--library", "--watchos"])]
+        for label, flags in cases:
+            directory = self.render(self.scratch / label, *flags)
+
+            self.assertFalse((directory / "Apps" / f"{NAME}Watch").exists(), flags)
+            self.assertNotIn("watchkitapp", (directory / "AGENTS.md").read_text(), flags)
+            self.assertNotIn("run-watch", (directory / "justfile").read_text(), flags)
+
+    def test_check_refuses_a_watch_app_out_of_step_with_watchos_minimum(self):
+        directory = self.render(self.scratch / "watch-app-minimum", "--app", "--watchos")
+        build = directory / "Apps" / f"{NAME}Watch" / "BUILD.bazel"
+        build.write_text(build.read_text().replace('minimum_os_version = "11.0"', 'minimum_os_version = "12.0"'))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"//Apps/{NAME}Watch:{NAME}Watch's minimum_os_version is 12.0 but WATCHOS_MINIMUM is 11.0",
+                      result.stderr)
+
+    def test_bootstrap_takes_watchos_for_the_library_and_app_types_alone(self):
+        cases = [(["--app", "--tvos"], "--tvos applies to the library type only"),
+                 (["--app", "--visionos"], "--visionos applies to the library type only"),
+                 (["--mcp", "--watchos"], "--watchos applies to the library and app types only"),
+                 (["--server", "--watchos"], "--watchos applies to the library and app types only")]
+        for flags, expected_message in cases:
+            result = run("bash", str(self.template / "bootstrap.sh"), "--render-only", "--yes", *flags, NAME,
+                         str(self.scratch / f"refused{''.join(flags)}"), cwd=self.scratch)
+
+            self.assertNotEqual(result.returncode, 0, flags)
+            self.assertIn(expected_message, result.stderr)
+
+    def test_add_names_template_update_when_the_stamped_bootstrap_refuses_the_option(self):
+        project = self.project("add-refused-by-stamp", {"type": "app", "ci": False}, "--app")
+        # A commit beside the template's HEAD whose bootstrap.sh refuses --watchos for an app, as the
+        # template's did before the app type took it.
+        script = (self.template / "bootstrap.sh").read_text().replace(
+            '[ "$TYPE" != library ] && [ "$TYPE" != app ] && [ "$WATCHOS" = true ]',
+            '[ "$TYPE" != library ] && [ "$WATCHOS" = true ]', 1)
+        blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.template, input=script,
+                              capture_output=True, text=True, check=True).stdout.strip()
+        index = {**os.environ, "GIT_INDEX_FILE": str(self.scratch / "older-index")}
+        for command in (["read-tree", "HEAD"], ["update-index", "--cacheinfo", f"100755,{blob},bootstrap.sh"]):
+            subprocess.run(["git", *command], cwd=self.template, env=index, check=True)
+        older_tree = subprocess.run(["git", "write-tree"], cwd=self.template, env=index, capture_output=True,
+                                    text=True, check=True).stdout.strip()
+        stamp = json.loads((project / ".template.json").read_text())
+        stamp["commit"] = git("commit-tree", older_tree, "-p", "HEAD", "-m", "older", cwd=self.template)
+        (project / ".template.json").write_text(json.dumps(stamp, indent=2) + "\n")
+        git("commit", "-q", "-am", "stamp", cwd=project)
+
+        result = self.template_py("add", str(project), "--watchos")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--watchos applies to the library and app types only", result.stderr)
+        self.assertIn("run ./template.py update", result.stderr)
+
     def test_a_watch_simulator_test_target_gets_a_watch_simulator_test_and_a_linked_device_build(self):
         directory = self.render(self.scratch / "watchos-library", "--library", "--watchos", "--simulator")
         modules = directory / "scripts" / "modules.py"

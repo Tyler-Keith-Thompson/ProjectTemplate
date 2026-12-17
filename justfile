@@ -67,6 +67,16 @@ test:
 #| smoke:
 #|     {{BAZEL}} test //Apps/ProjectNameSmokeTests
 #|
+# watchos:begin
+#| [doc('Launch the Apple Watch app in the watch simulator, without the iPhone app')]
+#| run-watch:
+#|     {{BAZEL}} run //Apps/ProjectNameWatch
+#|
+#| [doc("The watch app's launch check: a test hosted in it, in the watch simulator (never cached)")]
+#| watch-smoke:
+#|     {{BAZEL}} test //Apps/ProjectNameWatchLaunchTests --nocache_test_results
+#|
+# watchos:end
 #| # Recording sets test environment variables, which changes the configuration, so this one command
 #| # lets Bazel discard its analysis cache.
 #| [doc('Re-record every snapshot reference into the workspace, after a change to how a screen looks')]

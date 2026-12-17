@@ -39,6 +39,7 @@ ios_application(
         "//Apps/ProjectNameSmokeTests:__pkg__",
         "@rules_xcodeproj//xcodeproj:generated",
     ],
+    watch_application = "//Apps/ProjectNameWatch",  # watchos:line
     deps = [":ProjectNameAppLibrary"],
 )
 
@@ -60,6 +61,7 @@ local_provisioning_profile(
     name = "wildcard_provisioning_profile",
     profile_name = "iOS Team Provisioning Profile: *",
     tags = ["manual"],
+    visibility = ["//Apps/ProjectNameWatch:__pkg__"],  # watchos:line
 )
 
 # A device build given --define=signing_profile=wildcard. It specializes the device constraint, so
@@ -68,4 +70,5 @@ config_setting(
     name = "device_wildcard_profile",
     constraint_values = ["@build_bazel_apple_support//constraints:device"],
     define_values = {"signing_profile": "wildcard"},
+    visibility = ["//Apps/ProjectNameWatch:__pkg__"],  # watchos:line
 )

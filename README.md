@@ -122,6 +122,8 @@ ProjectName is an iOS app in SwiftUI and requires Xcode with Swift 6.4 and an iO
 just run          # the app, in the simulator .bazelrc names
 just test         # lint, then every test, the view and snapshot tests in the simulator
 just smoke        # the XCUITest smoke test against the built app
+just run-watch    # the Apple Watch app, in the watch simulator <!-- watchos:line -->
+just watch-smoke  # checks the watch app launches <!-- watchos:line -->
 just generate     # an Xcode project in xcode/, for the debugger and previews
 just phone-provision   # once per new iPhone: Xcode registers it and makes the signing profile
 just phone-install     # a debug build on the connected iPhone, waiting for it to be unlocked

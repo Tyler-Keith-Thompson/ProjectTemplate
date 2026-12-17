@@ -51,6 +51,7 @@ Sources/DesignSystem/            Color and font tokens for light and dark mode a
 Sources/GreetingFeature/         The greeting screen, GreetingView (iOS) <!-- app:line -->
 Apps/ProjectName/                The iOS app: the composition root, Info.plist, the ios_application, and the debug drawer's trigger <!-- app:line -->
 Apps/ProjectNameSmokeTests/      The one XCUITest, against the built app (`just smoke`) <!-- app:line -->
+Apps/ProjectNameWatch/           The Apple Watch app the iOS app embeds; Apps/ProjectNameWatchLaunchTests its launch check <!-- app:line --><!-- watchos:line -->
 tools/snapshots/                 assertBazelSnapshot: snapshot references read from the test bundle under Bazel <!-- app:line -->
 Apps/ProjectName/                The iOS app: the composition root, Info.plist and the ios_application (`manual`) <!-- ios:line -->
 tools/test_host/                 The empty app every simulator test runs inside, so windows get a scene, and their runner <!-- simulator:line -->
@@ -214,6 +215,7 @@ Every shell command gets a timeout. macOS has no `timeout`; use
 | `just run-app` | The iOS app in the simulator (`bazel run //Apps/ProjectName`; .bazelrc names the device) <!-- ios:line --><!-- server:line --> |
 | `just lint` | SwiftLint and a11y-check over every first-party target; `just test` runs it first <!-- swiftui:line --> |
 | `just smoke` | The XCUITest smoke test, launching the built app in the simulator <!-- app:line --> |
+| `just run-watch`, `just watch-smoke` | The Apple Watch app in the watch simulator, without the iPhone app; its launch check, a test hosted in it <!-- app:line --><!-- watchos:line --> |
 | `just phone-provision [udid]` | Once per new iPhone: Xcode's automatic signing registers it and makes the app's provisioning profile <!-- app:line --> |
 | `just phone-install [udid]`, `just phone-install-release [udid]` | Install and launch a debug (or optimized) build on the connected iPhone, waiting up to `PHONE_UNLOCK_WAIT` seconds for it to be unlocked <!-- app:line --> |
 | `just record-snapshots` | Re-record every snapshot reference after a change to how a screen looks <!-- app:line --> |
@@ -422,6 +424,16 @@ modules, which build on services, which hold no UI (Seams and composition, below
   to how screens connect. Its runner, `//tools/ui_test:runner`, uninstalls the app first, since an
   install over an earlier one can keep the old binary; any other `ios_ui_test` takes it too, and a
   runner of the project's own takes `pre_action = "//tools/ui_test:uninstall_apps"`.
+<!-- watchos:begin -->
+- **The Apple Watch app** (`Apps/ProjectNameWatch`) is a single-target watchOS app that the iPhone
+  app embeds (its `watch_application`). It uses the iPhone app's services, but its screen is its
+  own: `IOS_MODULES` build for iOS alone, so that screen lives in the app until it has more. Its
+  bundle ID is the iPhone app's with `.watchkitapp` after it, and its Info.plist names the iPhone
+  app's in `WKCompanionAppBundleIdentifier`: change all three together. It builds at
+  `WATCHOS_MINIMUM` (`just modules` checks). A service it uses lists its test target in
+  `WATCH_SIMULATOR_TESTS`, so its tests run in the watch simulator and build for watch devices.
+  `just watch-smoke` runs a test inside the launched app, which proves it installs and starts.
+<!-- watchos:end -->
 - **On an iPhone**: `just phone-provision` once per new iPhone (Developer Mode on, the Mac trusted),
   then `just phone-install` (debug, with the debug drawer) or `just phone-install-release`. A device
   build (`--config=device`) signs with a development profile that Xcode's automatic signing makes or
@@ -597,6 +609,7 @@ Watch for these:
 | A view, or anything a view draws with | `just test` (lint, view and snapshot tests); `just record-snapshots` if it should look different, then review the images <!-- app:line --> |
 | `tools/iphone/`, signing, or the phone recipes | `bazel test //tools/iphone:iphone_test`, then `just phone-install` on a connected iPhone <!-- app:line --> |
 | `Apps/`, or how screens connect | `just smoke` <!-- app:line -->
+| `Apps/ProjectNameWatch`, or a service it uses | `just watch-smoke`, and `bazel test` the service's `<Target>WatchSimulator` and `<Target>WatchDevice` <!-- app:line --><!-- watchos:line --> |
 | A view module, or anything a view draws with | `just test` (lint, view and snapshot tests); `just record-snapshots` if it should look different, then review the images; `just spm-test` <!-- views:line --> |
 | Integer arithmetic that could overflow, or anything platform-conditional | `just wasi-test -c release --targets XTests` (a 32-bit `Int`) <!-- wasm:line --> |
 | Code under `#if os(watchOS)`, `os(tvOS)` or `os(visionOS)`, or `tools/apple_simulator` | `bazel test` the target's `<Target><Stem>Simulator` and `<Target><Stem>Device` (`WATCH_SIMULATOR_TESTS`, `TVOS_SIMULATOR_TESTS`, `VISIONOS_SIMULATOR_TESTS`) <!-- apple_simulator:line --> |

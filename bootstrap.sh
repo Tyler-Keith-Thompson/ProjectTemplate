@@ -50,6 +50,9 @@
 #                           for its devices (tools/<platform> and tools/apple_simulator;
 #                           WATCH_SIMULATOR_TESTS, TVOS_SIMULATOR_TESTS, VISIONOS_SIMULATOR_TESTS
 #                           in scripts/modules.py), which the Greetings tests start in.
+#                           The app type takes --watchos too: the GreetingService tests in the watch
+#                           simulator, and an Apple Watch app the iPhone app embeds
+#                           (Apps/<Name>Watch, `just run-watch`, `just watch-smoke`).
 #   --android               Library only: an Android app (Android/), a Gradle and Kotlin shell over
 #                           the library built with the Swift SDK for Android and called through
 #                           JNI, with instrumented tests on an emulator (`just android`,
@@ -93,7 +96,8 @@
 # The template is the library type in place. The blank type keeps only the agent setup from it
 # (BLANK_FILES below). The server, embedded, mcp and app types add templates/<type>/ on top, --views adds templates/views/, --examples templates/examples/, --ios
 # templates/ios/, the app type, --ios and --simulator templates/simulator/, --watchos,
-# --tvos and --visionos templates/<platform>/ and templates/apple_simulator/, a library with any of
+# --tvos and --visionos templates/<platform>/ and templates/apple_simulator/, the app type with
+# --watchos templates/watch_app/, a library with any of
 # --ios, --simulator and those templates/apple_docs/, --compilation templates/compilation/, --android
 # templates/android/, --windows templates/windows/, and CI adds templates/ci/: the GitHub Actions workflows, kept there so
 # the template repository runs none of them. Each optional piece keeps or drops the sections marked
@@ -310,7 +314,11 @@ if [ "$TYPE" != library ] && [ "$WINDOWS" = true ]; then
     echo "--windows applies to the library type only (the others are Apple apps, servers on Linux or firmware)" >&2
     exit 1
 fi
-for option in "watchos:$WATCHOS" "tvos:$TVOS" "visionos:$VISIONOS"; do
+if [ "$TYPE" != library ] && [ "$TYPE" != app ] && [ "$WATCHOS" = true ]; then
+    echo "--watchos applies to the library and app types only (the others build for macOS alone)" >&2
+    exit 1
+fi
+for option in "tvos:$TVOS" "visionos:$VISIONOS"; do
     if [ "$TYPE" != library ] && [ "${option#*:}" = true ]; then
         echo "--${option%%:*} applies to the library type only (the others build for macOS or iOS alone)" >&2
         exit 1
@@ -420,6 +428,9 @@ elif [ "$TYPE" = embedded ]; then
     IOS=false
     WASM="$(ask_unset "$WASM" "Tests on WebAssembly (wasm32-wasi, a 32-bit Int like the chip's)?")"
 elif [ "$TYPE" = mcp ] || [ "$TYPE" = app ] || [ "$TYPE" = blank ]; then
+    if [ "$TYPE" = app ]; then
+        WATCHOS="$(ask_unset "$WATCHOS" "An Apple Watch app, and the service tests in the watchOS simulator?")"
+    fi
     FLY=false
     DATABASE=false
     WASM=false
@@ -448,7 +459,7 @@ fi
 # Only the library and server types take --simulator and --performance; elsewhere the type decides.
 [ -n "$SIMULATOR_OPTION" ] || SIMULATOR_OPTION=false
 [ -n "$PERFORMANCE" ] || PERFORMANCE=false
-# Only the library type takes --watchos, --tvos and --visionos.
+# Only the library type takes --tvos and --visionos, and it and the app type --watchos.
 [ -n "$WATCHOS" ] || WATCHOS=false
 [ -n "$TVOS" ] || TVOS=false
 [ -n "$VISIONOS" ] || VISIONOS=false
@@ -566,6 +577,7 @@ if [ "$IOS" = true ]; then
     copy_template templates/ios --exclude '.DS_Store'
 fi
 [ "$WATCHOS" = true ] && copy_template templates/watchos --exclude '.DS_Store'
+[ "$APP" = true ] && [ "$WATCHOS" = true ] && copy_template templates/watch_app --exclude '.DS_Store'
 [ "$TVOS" = true ] && copy_template templates/tvos --exclude '.DS_Store'
 [ "$VISIONOS" = true ] && copy_template templates/visionos --exclude '.DS_Store'
 [ "$ANDROID" = true ] && copy_template templates/android --exclude '.DS_Store'
@@ -849,7 +861,11 @@ if [ "$SIMULATOR_OPTION" = true ] && [ "$IOS" = false ]; then
     next "Tests in the iOS simulator: list a test target in SIMULATOR_TESTS (scripts/modules.py), then"
     echo "     \`just modules\`; \`just test\` runs it inside tools/test_host on a Mac."
 fi
-if [ "$APPLE_SIMULATOR" = true ]; then
+if [ "$APP" = true ] && [ "$WATCHOS" = true ]; then
+    next "The Apple Watch app, Apps/${NAME}Watch, which the iPhone app embeds: \`just run-watch\` launches it"
+    echo "     in the watch simulator, \`just watch-smoke\` checks it launches. WATCH_SIMULATOR_TESTS"
+    echo "     (scripts/modules.py) runs GreetingServiceTests in the watch simulator; list your own there."
+elif [ "$APPLE_SIMULATOR" = true ]; then
     next "Tests in the watchOS, tvOS or visionOS simulator: WATCH_SIMULATOR_TESTS, TVOS_SIMULATOR_TESTS and"
     echo "     VISIONOS_SIMULATOR_TESTS (scripts/modules.py) list GreetingsTests for each option given; list"
     echo "     your own test targets there, then \`just modules\`. \`just test\` runs each in the simulator and"
