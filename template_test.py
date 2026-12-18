@@ -1276,6 +1276,13 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return directory
 
+    @unittest.skipUnless(shutil.which("just"), "just isn't installed")
+    def test_the_templates_own_justfile_parses(self):
+        result = run("just", "--justfile", str(TEMPLATE / "justfile"), "--list", cwd=TEMPLATE)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"(?m)^ +modules +# Regenerate Package.swift and every BUILD.bazel")
+
     def test_blank_settings_keep_the_hooks_and_drop_the_swift_builds_permissions(self):
         template_settings = json.loads((self.template / ".claude" / "settings.json").read_text())
         expected_allow = ["Bash(just *)", "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)"]

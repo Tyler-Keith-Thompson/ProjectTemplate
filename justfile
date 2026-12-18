@@ -193,13 +193,13 @@ spm-test *args="":
 verify: test spm-test
 # swiftpm:end
 
-[doc('Regenerate Package.swift and every BUILD.bazel from scripts/modules.py')] # swiftpm:line
 #| [doc('Regenerate every BUILD.bazel from scripts/modules.py')] # !swiftpm:line
+[doc('Regenerate Package.swift and every BUILD.bazel from scripts/modules.py')] # swiftpm:line
 modules:
     python3 {{PROJECT_ROOT}}/scripts/modules.py
 
-[doc('Refresh the checked-in copies of generated sources (GENERATED_SOURCES in scripts/modules.py) that SwiftPM compiles')] # swiftpm:line
 #| [doc('Refresh the checked-in copies of generated sources (GENERATED_SOURCES in scripts/modules.py), which each <Name>_test checks')] # !swiftpm:line
+[doc('Refresh the checked-in copies of generated sources (GENERATED_SOURCES in scripts/modules.py) that SwiftPM compiles')] # swiftpm:line
 sources:
     #!/usr/bin/env bash
     set -euo pipefail
