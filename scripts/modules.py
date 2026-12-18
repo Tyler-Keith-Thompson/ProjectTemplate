@@ -522,6 +522,14 @@ RELEASE_EXCLUDED_TAG = "debug-only"
 # the run turns serial.
 SIMULATOR_TEST_TAG = "resources:simulator:1"
 
+# The `env` entry every simulator test carries: its suites run one at a time. Swift Testing runs a
+# target's suites in parallel, and `.serialized` orders only the tests inside one suite, so two
+# suites' hosted views, or their swaps of the process-wide main serial executor
+# (withMainSerialExecutor), would overlap and fail a test now and then. The variable is Swift
+# Testing's own and experimental: move to its replacement when it gets one. Rejected: one parent
+# `.serialized` suite per target, which every new suite would have to remember to join.
+SERIAL_SUITES_ENV = '"SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH": "1"'
+
 # embedded:begin
 # The modules the firmware imports (Firmware/main). Each is also compiled as Embedded Swift for the
 # chip (tools/embedded.bzl), so `bazel build //...` fails when one uses something Embedded Swift
@@ -2347,7 +2355,7 @@ def platform_half_bazel(name, deps, srcs, tags, env_attr, platform):
         "# runner's, not the tests': the module a --test_filter's Swift Testing suites are matched against.\n"
         f"{bazel_name}_unit_test(\n"
         f'    name = "{name}{stem}Simulator",\n'
-        f'    env = {{"PRODUCT_MODULE_NAME": "{name}"}},\n'
+        f'    env = {{"PRODUCT_MODULE_NAME": "{name}", {SERIAL_SUITES_ENV}}},\n'
         # The runner hands the simulator only the variables listed here, as rules_apple's does.
         f"{env_attr}"
         f'    size = "{TEST_SIZES.get(name, "medium")}",\n'
@@ -2415,7 +2423,7 @@ def simulator_half_bazel(name, deps, srcs, tags, env_attr):
         "# at a time (.bazelrc).\n"
         "ios_unit_test(\n"
         f'    name = "{name}Simulator",\n'
-        f'    env = {{"PRODUCT_MODULE_NAME": "{name}"}},\n'
+        f'    env = {{"PRODUCT_MODULE_NAME": "{name}", {SERIAL_SUITES_ENV}}},\n'
         # The runner hands the simulator only the variables listed here, as rules_apple's does.
         f"{env_attr}"
         f'    size = "{TEST_SIZES.get(name, "medium")}",\n'
@@ -2477,6 +2485,8 @@ def simulator_test_build_bazel(name, deps, size):
         f"# `{SIMULATOR_TEST_TAG}` runs one simulator test at a time (.bazelrc).\n"
         "ios_unit_test(\n"
         f'    name = "{name}",\n'
+        # On one line and straight after the name, where scripts/mutate.py's pattern expects it.
+        f"    env = {{{SERIAL_SUITES_ENV}}},\n"
         f"{env_inherit_attr(name)}"
         f'    size = "{size}",\n'
         f'    minimum_os_version = "{IOS_MINIMUM}",\n'

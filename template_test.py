@@ -477,6 +477,8 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertIn(expected_conditions, agents, flag)
             self.assertIn(expected_ban, agents, flag)
         self.assertIn(expected_app_reason, actual["--app"])
+        self.assertIn("one process per target, and one suite at a time within it (`SERIAL_SUITES_ENV` in `scripts/modules.py`)",
+                      actual["--app"])
         self.assertNotIn(expected_app_reason, actual["--library"])
         self.assertNotIn(expected_app_reason, actual["--server"])
 
@@ -2277,7 +2279,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         simulator = (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text().split("ios_unit_test(\n")[1].split("\n)\n")[0]
         self.assertIn('runner = "//tools/test_host:runner",', simulator)
-        self.assertIn('env = {"PRODUCT_MODULE_NAME": "GreetingsTests"},', simulator)
+        self.assertIn('env = {"PRODUCT_MODULE_NAME": "GreetingsTests", "SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH": "1"},', simulator)
         self.assertIn('platform = "ios",', (directory / "tools" / "test_host" / "BUILD.bazel").read_text())
         self.assertTrue((directory / "tools" / "apple_simulator" / "test_runner.bzl").is_file())
         # The tvOS and visionOS hosts' code comes with those options alone.
@@ -2295,6 +2297,29 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn(expected, rule)
         self.assertIn('`device_type = "iPhone 16 Pro"`', host)
         self.assertIn("sets `device_type` on the runner in `tools/test_host/BUILD.bazel`", guide)
+
+    def test_every_generated_simulator_test_runs_its_suites_one_at_a_time(self):
+        app = self.render(self.scratch / "serial-suites-app", "--app")
+        library = self.render(self.scratch / "serial-suites-library", "--library", "--simulator", "--watchos", "--tvos", "--visionos")
+        modules = library / "scripts" / "modules.py"
+        modules.write_text(modules.read_text().replace("\nSIMULATOR_TESTS = []", '\nSIMULATOR_TESTS = ["GreetingsTests"]', 1))
+        result = run(sys.executable, "scripts/modules.py", cwd=library)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected_width = '"SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH": "1"'
+        expected_rules = {"GreetingFeatureTests", "GreetingsTestsSimulator", "GreetingsTestsWatchSimulator",
+                          "GreetingsTestsTVSimulator", "GreetingsTestsVisionSimulator"}
+
+        rules = {}
+        for directory in (app, library):
+            for build in (directory / "Tests").rglob("BUILD.bazel"):
+                for rule in re.findall(r"^(?:ios|watchos|tvos|visionos)_unit_test\(\n.*?^\)", build.read_text(), re.M | re.S):
+                    rules[re.search(r'name = "([^"]+)"', rule).group(1)] = rule
+
+        self.assertLessEqual(expected_rules, set(rules))
+        for name, rule in rules.items():
+            environment = re.search(r"^    env = \{(.*)\},$", rule, re.M)
+            self.assertIsNotNone(environment, rule)
+            self.assertIn(expected_width, environment.group(1), name)
 
     def test_an_app_types_simulator_tests_take_the_shared_runner(self):
         directory = self.render(self.scratch / "ios-runner-app", "--app")
@@ -2396,7 +2421,7 @@ class TemplateCommandTests(unittest.TestCase):
             device = [block for block in build.split("apple_device_build_test(\n")[1:]
                       if f'platform = "{platform}",' in block][0].split("\n)\n")[0]
             self.assertIn(f'test_host = "//tools/{platform}:test_host",', simulator)
-            self.assertIn('env = {"PRODUCT_MODULE_NAME": "GreetingsTests"},', simulator)
+            self.assertIn('env = {"PRODUCT_MODULE_NAME": "GreetingsTests", "SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH": "1"},', simulator)
             self.assertNotIn("test_host", device_bundle)
             self.assertIn('"manual"', device_bundle)
             self.assertIn(f'deps = [":GreetingsTests{stem}Library"],', device_bundle)
@@ -2605,6 +2630,28 @@ class TemplateCommandTests(unittest.TestCase):
         simulator = build.split("ios_unit_test(\n")[1].split("\n)\n")[0]
         self.assertEqual(simulator.count("env_inherit"), 1, simulator)
         self.assertIn(f'env_inherit = ["{NAME.upper()}_MUTANT", "GREETING"],', simulator)
+
+    def test_mutate_adds_the_mutant_to_an_apps_simulator_only_tests(self):
+        directory = self.render(self.scratch / "mutate-app", "--app", "--mutation")
+        git("init", "-q", "-b", "main", cwd=directory)
+        git("add", "-A", cwd=directory)
+        work = self.scratch / "mutate-app-work"
+        script = (
+            "import runpy, sys\n"
+            "sys.argv = ['scripts/mutate.py', 'GreetingFeature']\n"
+            "mutate = runpy.run_path('scripts/mutate.py', run_name='mutate')\n"
+            "mutate['sync_bazel_workspace'](['GreetingFeature'], ['GreetingFeatureTests'])\n"
+            "print(mutate['BAZEL_WORK'])\n"
+        )
+
+        result = subprocess.run([sys.executable, "-c", script], cwd=directory, capture_output=True, text=True,
+                                env={**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work)})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = (pathlib.Path(result.stdout.strip()) / "Tests" / "GreetingFeatureTests" / "BUILD.bazel").read_text()
+        simulator = build.split("ios_unit_test(\n")[1].split("\n)\n")[0]
+        self.assertIn(f'env_inherit = ["{NAME.upper()}_MUTANT"],', simulator)
+        self.assertIn('"SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH": "1"', simulator)
 
     def test_mutate_passes_the_mutant_into_the_watch_and_tvos_simulator_tests(self):
         for platform, stem in [("watchos", "Watch"), ("tvos", "TV")]:

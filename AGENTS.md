@@ -409,9 +409,12 @@ modules, which build on services, which hold no UI (Seams and composition, below
   They run `@MainActor`, `.serialized`, under `withMainSerialExecutor`, each with its own
   `withTestContainer`. The main actor rules out a test's own serial executor (Tests), and
   `withMainSerialExecutor`'s process-wide hook is safe here because Package.swift leaves these <!-- swiftpm:line -->
-  targets out: only Bazel runs them, one process per target. The view's `let inspection = Inspection<Self>()` and its `.onReceive` are the <!-- swiftpm:line -->
+  targets out: only Bazel runs them, one process per target, and one suite at a time within it <!-- swiftpm:line -->
   `withMainSerialExecutor`'s process-wide hook is safe here because only Bazel runs these <!-- !swiftpm:line -->
-  targets, one process per target. The view's `let inspection = Inspection<Self>()` and its `.onReceive` are the <!-- !swiftpm:line -->
+  targets, one process per target, and one suite at a time within it <!-- !swiftpm:line -->
+  (`SERIAL_SUITES_ENV` in `scripts/modules.py`). `.serialized` orders only the tests of its own
+  suite, and Swift Testing would otherwise run a target's suites side by side, swapping the hook
+  under each other. The view's `let inspection = Inspection<Self>()` and its `.onReceive` are the
   one hook production code carries for tests.
 - **Snapshot tests** pin how each state renders: light and dark, and Dynamic Type at `.xSmall` and
   `.accessibility5`, through `assertBazelSnapshot`. Each sets every trait it renders by, the color
