@@ -2708,6 +2708,7 @@ class TemplateCommandTests(unittest.TestCase):
         host_app = directory / "Host.app"
         if host:
             host_app.mkdir()
+            (host_app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.example.host"}))
         script = directory / "runner.sh"
         script.write_text(template.replace("%(device_type)s", device_type).replace("%(os_version)s", "27.2")
                           .replace("%(platform)s", bazel_name).replace("%(platform_name)s", name)
@@ -2730,6 +2731,7 @@ class TemplateCommandTests(unittest.TestCase):
             '  "simctl create") sleep 1; udid=0A1B2C3D-0000-0000-0000-00000000000$(ls "$state" | grep -c created); '
             'touch "$state/created.$$"; echo "$3 ($udid) (Shutdown)" > "$state/device"; echo "$udid" ;;\n'
             '  "simctl bootstatus") ;;\n'
+            '  "simctl uninstall") echo "uninstall $3 $4" >> "$state/order"; exit "$(cat "$state/uninstall_status")" ;;\n'
             '  *) ;;\n'
             "esac\n")
         xcrun.chmod(0o755)
@@ -2738,13 +2740,16 @@ class TemplateCommandTests(unittest.TestCase):
             "#!/bin/bash\n"
             f'state="{directory}"\n'
             'echo "xcodebuild $*" >> "$state/calls"\n'
+            'echo "xcodebuild starts" >> "$state/order"\n'
             'while [ $# -gt 0 ]; do if [ "$1" = -xctestrun ]; then cp "$2" "$state/xctestrun.$$"; fi; shift; done\n'
             # mkdir is atomic: a second run inside at once can't miss the first.
             'mkdir "$state/running" 2>/dev/null || touch "$state/overlap"\n'
             'sleep 1; rmdir "$state/running" 2>/dev/null\n'
+            'echo "xcodebuild ends" >> "$state/order"\n'
             'cat "$state/spawn.log"; exit "$(cat "$state/status")"\n')
         xcodebuild.chmod(0o755)
         (directory / "status").write_text(str(spawn_status))
+        (directory / "uninstall_status").write_text("0")
         simulator = f"/tmp/bazel-{bazel_name}-test-{re.sub('[^A-Za-z0-9]', '-', device_type)}-27.2"
         self.addCleanup(lambda: pathlib.Path(f"{simulator}.lock").unlink(missing_ok=True))
         self.addCleanup(lambda: pathlib.Path(f"{simulator}.run.lock").unlink(missing_ok=True))
@@ -2913,6 +2918,71 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertEqual(status, 0, stdout + stderr)
         self.assertEqual(sum(line.startswith("xcodebuild") for line in (directory / "calls").read_text().splitlines()), 3)
         self.assertFalse((directory / "overlap").exists())
+
+    def test_each_hosted_run_uninstalls_its_host_from_its_simulator_within_its_turn(self):
+        directory = self.scratch / "hosted-runner-uninstall"
+        script, environment = self.watch_runner(
+            directory, f"TV Uninstall {os.getpid()}", "tvOS 27.2 (27.2) - com.apple.CoreSimulator.SimRuntime.tvOS-27-2",
+            "✔ Test run with 2 tests in 1 suite passed after 0.002 seconds.\n",
+            platform=("tvos", "tvOS", "tvOS", "AppleTVSimulator"), host=True)
+
+        # Two at once, as two Bazel servers would run them.
+        processes = [subprocess.Popen(["bash", str(script)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      text=True, env=environment) for _ in range(2)]
+        outputs = [process.communicate() + (process.returncode,) for process in processes]
+
+        for stdout, stderr, status in outputs:
+            self.assertEqual(status, 0, stdout + stderr)
+        udid = re.search(r"\((.+?)\)", (directory / "device").read_text()).group(1)
+        turn = [f"uninstall {udid} com.example.host", "xcodebuild starts", "xcodebuild ends"]
+        self.assertEqual((directory / "order").read_text().splitlines(), turn * 2)
+
+    def test_a_hosted_run_fails_before_its_tests_when_the_earlier_host_cant_be_uninstalled(self):
+        directory = self.scratch / "hosted-runner-uninstall-fails"
+        script, environment = self.watch_runner(
+            directory, f"TV Stuck {os.getpid()}", "tvOS 27.2 (27.2) - com.apple.CoreSimulator.SimRuntime.tvOS-27-2",
+            "✔ Test run with 2 tests in 1 suite passed after 0.002 seconds.\n",
+            platform=("tvos", "tvOS", "tvOS", "AppleTVSimulator"), host=True)
+        (directory / "uninstall_status").write_text("1")
+
+        result = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=environment)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not uninstall the earlier test host com.example.host", result.stdout + result.stderr)
+        self.assertNotIn("xcodebuild starts", (directory / "order").read_text())
+
+    def test_a_hostless_run_uninstalls_nothing(self):
+        directory = self.scratch / "hostless-runner-uninstall"
+        script, environment = self.watch_runner(
+            directory, f"Watch Hostless {os.getpid()}", "watchOS 27.2 (27.2) - com.apple.CoreSimulator.SimRuntime.watchOS-27-2",
+            "✔ Test run with 3 tests in 1 suite passed after 0.002 seconds.\n")
+
+        result = subprocess.run(["bash", str(script)], capture_output=True, text=True, env=environment)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((directory / "order").read_text().splitlines(), ["xcodebuild starts", "xcodebuild ends"])
+
+    def test_a_runner_script_that_stops_before_its_end_fails(self):
+        # macOS's bash 3.2, the runner's shebang, exits 0 after either error when an EXIT trap is set.
+        breakages = {"a syntax error": ("  # Suite name =>", "  # the host's\n  # Suite name =>"),
+                     "an unset variable": ('log="$work/test.log"\n', 'log="$nowhere/test.log"\n')}
+        for label, (line, broken) in breakages.items():
+            with self.subTest(label):
+                directory = self.scratch / f"broken-runner-{label.split()[-1]}"
+                script, environment = self.watch_runner(
+                    directory, f"Watch Broken {os.getpid()}",
+                    "watchOS 27.2 (27.2) - com.apple.CoreSimulator.SimRuntime.watchOS-27-2",
+                    "✔ Test run with 3 tests in 1 suite passed after 0.002 seconds.\n")
+                text = script.read_text()
+                self.assertEqual(text.count(line), 1)
+                script.write_text(text.replace(line, broken))
+
+                # In the test's directory: a comment run as code can redirect to a file.
+                result = subprocess.run(["/bin/bash", str(script)], capture_output=True, text=True, env=environment,
+                                        cwd=directory)
+
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse((directory / "order").exists())
 
     def test_a_hosted_run_that_cant_get_the_simulator_says_so_within_the_test_timeout(self):
         directory = self.scratch / "hosted-runner-wait"

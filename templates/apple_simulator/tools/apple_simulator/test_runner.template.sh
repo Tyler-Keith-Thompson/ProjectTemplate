@@ -19,7 +19,20 @@ test_env_inherit=%(test_env_inherit)s
 test_filter="%(test_filter)s"
 
 work="$(mktemp -d "${TEST_TMPDIR:-${TMPDIR:-/tmp}}/${platform}_test.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
+# Exiting 0 takes reaching the script's last line, which sets `finished`. macOS's bash 3.2 runs an
+# EXIT trap after a syntax error or an unset variable with `$?` at 0, and would exit 0 with it: a
+# passing test that ran nothing.
+finished=""
+clean_up() {
+  local status=$?
+  rm -rf "$work"
+  if [[ "$status" -eq 0 && -z "$finished" ]]; then
+    echo "error: the test runner stopped before its end" >&2
+    status=1
+  fi
+  exit "$status"
+}
+trap clean_up EXIT
 
 # Copies a bundle Bazel built (a directory, or a zip of one; an app's sits under Payload/) into the
 # work directory and prints its path. Writable: Bazel's outputs are read-only, and the agent and
@@ -43,8 +56,10 @@ unpack() {
 bundle="$(unpack "$test_bundle_path" xctest)"
 bundle_name="$(basename "$bundle" .xctest)"
 host=""
+host_bundle_id=""
 if [[ -n "$test_host_path" ]]; then
   host="$(unpack "$test_host_path" app)"
+  host_bundle_id="$(plutil -extract CFBundleIdentifier raw -o - "$host/Info.plist")"
 fi
 
 runtime="com.apple.CoreSimulator.SimRuntime.${runtime_prefix}-${os_version//./-}"
@@ -217,21 +232,31 @@ if [[ -n "${TEST_UNDECLARED_OUTPUTS_DIR:-}" ]]; then
 fi
 # One run per simulator at a time, held for the whole run: a hosted one installs and launches its
 # host, and two Bazel servers' runs would reinstall the same host under each other; hostless ones
-# take the same turns rather than share the simulator between two xcodebuild test sessions. The
-# wait leaves a minute of the test's timeout for the run to say so, rather than be killed silently.
+# take the same turns rather than share the simulator between two xcodebuild test sessions.
+# A hosted run first uninstalls the host, under the same lock, so no other run is using it.
+# xcodebuild installs over an earlier install, which keeps any file whose size and modification time
+# match. Bazel gives every file the same time, and a small change to the host rarely changes its
+# page-aligned binary's size, so the tests would run inside an earlier build of it, or another
+# checkout's with the same bundle identifier. Uninstalling a host that isn't installed succeeds.
+# The wait leaves a minute of the test's timeout for the run to say so, rather than be killed
+# silently.
 wait=$(( ${TEST_TIMEOUT:-300} > 120 ? ${TEST_TIMEOUT:-300} - 60 : ${TEST_TIMEOUT:-300} / 2 ))
 # pipefail: xcodebuild's status, not tee's.
 /usr/bin/perl -MFcntl=:flock -e '
-  my ($lock, $wait, @command) = @ARGV;
+  my ($lock, $wait, $udid, $host_bundle_id, @command) = @ARGV;
   open(my $handle, ">>", $lock) or die "error: cannot open the simulator lock $lock: $!\n";
   my $deadline = time + $wait;
   until (flock($handle, LOCK_EX | LOCK_NB)) {
     die "error: waited ${wait}s for $lock: another run holds the simulator\n" if time >= $deadline;
     sleep 1;
   }
+  if ($host_bundle_id ne "") {
+    system("xcrun", "simctl", "uninstall", $udid, $host_bundle_id) == 0
+      or die "error: could not uninstall the earlier test host $host_bundle_id from the simulator $udid\n";
+  }
   system(@command);
   exit($? & 127 ? 128 + ($? & 127) : $? >> 8);
-' "/tmp/${name}.run.lock" "$wait" xcodebuild test-without-building "${arguments[@]}" 2>&1 | tee "$log" || status=$?
+' "/tmp/${name}.run.lock" "$wait" "$udid" "$host_bundle_id" xcodebuild test-without-building "${arguments[@]}" 2>&1 | tee "$log" || status=$?
 # One archive in place of the bundle's thousands of files: after the test exits, Bazel's
 # test-setup.sh runs `stat` and `file` once per undeclared output, which for a large bundle takes
 # longer than the test's timeout. tools/archive_result_bundle.sh does the same for the macOS
@@ -265,3 +290,4 @@ if grep -qE '(^|: )Fatal error:|^libc\+\+abi(\.dylib)?: terminating' "$log"; the
   echo "error: the log holds a crash after the tests reported" >&2
   exit 1
 fi
+finished=true

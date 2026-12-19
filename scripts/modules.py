@@ -2413,10 +2413,8 @@ def simulator_half_bazel(name, deps, srcs, tags, env_attr):
         '    target_compatible_with = ["@platforms//os:ios"],\n'
         f"{bazel_deps(simulator_deps(deps), testing=True, ios=True)}"
         ")\n\n"
-        # tools/test_host:runner (tools/apple_simulator's rule), with no uninstall as the UI tests'
-        # runner has (tools/ui_test). It reuses a booted simulator and xcodebuild installs over the
-        # earlier install, but the host never changes and the test bundle is injected fresh on
-        # every run: a same-size change to a test ran on the next run.
+        # tools/test_host:runner (tools/apple_simulator's rule) uninstalls the host before each run,
+        # as the UI tests' runner does the app (tools/ui_test), so a change to the host runs too.
         "# Run inside the test host (tools/test_host), which gives windows a scene, by its runner, which\n"
         "# filters Swift Testing's tests too. PRODUCT_MODULE_NAME is the runner's, not the tests': the\n"
         f"# module a --test_filter's suites are matched against. `{SIMULATOR_TEST_TAG}` runs one simulator test\n"
