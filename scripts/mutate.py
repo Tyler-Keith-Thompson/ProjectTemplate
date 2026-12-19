@@ -42,6 +42,7 @@ pinned tests. A survivor's target fails, so it runs every time until it is caugh
     just mutate Greetings --all            # every mutant, ignoring cached results
     just mutate Greetings --jobs 4         # how many mutants' tests run at once
 
+# swiftpm:begin
 Speed-reliant tests. A spec's bundle in PERFORMANCE_TESTS (scripts/modules.py) has a second
 bundle, its Performance/ tests, which bound wall-clock time (`.timeLimit` on large inputs). Under
 load from other work those bounds can fail on code no mutant changed, so the performance bundles
@@ -53,6 +54,14 @@ test's expectation failed. When the unmutated run fails too, or the mutant's sec
 result is "INCONCLUSIVE" and the next run tries that mutant again. These verdicts hang on timing,
 which Bazel can't cache, so they are stored in results/<Module>.json under the mutation directory
 (see BASE), under a key hashing everything they depend on.
+# swiftpm:end
+# !swiftpm:begin
+#| Speed-reliant tests. A spec's bundle in PERFORMANCE_TESTS (scripts/modules.py) has a second
+#| bundle, its Performance/ tests, which bound wall-clock time (`.timeLimit` on large inputs). No
+#| mutant runs those: under load from other work their bounds can fail on code no mutant changed. The
+#| run says which bundles it skipped, and a mutant only they would catch is reported as a survivor,
+#| so its note in the spec names the performance test that covers it.
+# !swiftpm:end
 
 The copies live under the mutation directory (~/Library/Caches/<project>-mutation on macOS) and are
 kept between runs, with an output base of their own, so later builds are incremental; files whose
@@ -154,15 +163,6 @@ def load_spec(module):
         sys.exit(f"scripts/mutants/{module}.py: TESTS names {', '.join(live)}, which LIVE_TESTS in "
                  f"scripts/modules.py lists: a live test reaches a real service, so no mutant runs it. "
                  f"Name the module's offline test targets instead.")
-    # !swiftpm:begin
-    #| # A bundle's speed-reliant tests run through SwiftPM (run_timed), in a copy of the root manifest
-    #| # this project doesn't have; stopping here beats building every mutant first.
-    #| speed_reliant = [b for b in spec["TESTS"] if b in TABLE["PERFORMANCE_TESTS"]]
-    #| if speed_reliant:
-    #|     sys.exit(f"scripts/mutants/{module}.py: TESTS names {', '.join(speed_reliant)}, "
-    #|              f"{'a PERFORMANCE_TESTS target' if len(speed_reliant) == 1 else 'PERFORMANCE_TESTS targets'}, whose timed tests run through SwiftPM, which this project doesn't have "
-    #|              f"(--no-swiftpm). Name test targets without Performance/ tests instead.")
-    # !swiftpm:end
     timed =[TABLE["performance_target"](b) for b in spec["TESTS"] if b in TABLE["PERFORMANCE_TESTS"]]
     return spec["MUTANTS"], list(spec["TESTS"]), timed, spec.get("LIMIT", LIMIT)
 
@@ -742,6 +742,14 @@ def main():
         fcntl.flock(workspace_lock, fcntl.LOCK_EX)
 
     mutants, tests, timed, limit = load_spec(args.module)
+    # !swiftpm:begin
+    #| # The timed bundles would run through SwiftPM (run_timed), from a root manifest this project doesn't
+    #| # have. Their debug tests still judge every mutant, so the run goes on without them and says so.
+    #| skipped, timed = ", ".join(timed), []
+    #| if skipped:
+    #|     print(f"Not running the performance tests ({skipped}): they run through SwiftPM, which this project "
+    #|           "doesn't have. A mutant only they would catch is reported as a survivor.", flush=True)
+    # !swiftpm:end
     simulated = [b for b in tests if TABLE["simulator_labels"](b)]
     names = {m.name for m in mutants}
     if len(names) != len(mutants):
@@ -840,7 +848,8 @@ def main():
             run_timed(timed, fresh, remember)
     else:
         for k, m, seconds, tests_run in through:
-            record(m, "survived", "every test passed", tests_run, seconds)
+            record(m, "survived", "every test passed", tests_run, seconds)  # swiftpm:line
+            #| record(m, "survived", "every test passed" + (f"; not run: {skipped}" if skipped else ""), tests_run, seconds)  # !swiftpm:line
 
     survivors, unsure, by_timing = [], [], 0
     print(f"\n{'mutant':<{width}}  status           source  detail")

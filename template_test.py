@@ -1482,39 +1482,44 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("PLUGINS lists command plugins, which are SwiftPM's", result.stderr)
         self.assertFalse((directory / "Package.swift").exists())
 
-    def test_mutate_without_swiftpm_stops_before_building_on_a_speed_reliant_target(self):
+    def test_mutate_without_swiftpm_skips_a_speed_reliant_targets_timed_tests_and_says_so(self):
         directory = self.render(self.scratch / "mutate-no-swiftpm", "--app", "--no-swiftpm", "--mutation")
         modules = directory / "scripts" / "modules.py"
-        offline = modules.read_text()
-        performance = directory / "Tests" / "GreetingsTests" / "Performance"
-        performance.mkdir()
-        (performance / "GreetingSpeedTests.swift").write_text("import Testing\n")
-        spec = directory / "scripts" / "mutants" / "Greetings.py"
+        modules.write_text(modules.read_text().replace(
+            "PERFORMANCE_TESTS = [\n", 'PERFORMANCE_TESTS = [\n    "GreetingsTests",\n', 1))
+        (directory / "scripts" / "mutants" / "Greetings.py").write_text(
+            'TESTS = ["GreetingsTests"]\n'
+            'MUTANTS = [Mutant("caught", "Greeting.swift", "a", "b"), Mutant("missed", "Greeting.swift", "c", "d")]\n')
         work = self.scratch / "mutate-no-swiftpm-work"
-        environment = {**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work)}
-        # A stmt mutant over a declaration is refused before building too, so the run without the
-        # speed-reliant target shows it got past the spec without reaching Bazel.
-        mutant = 'Mutant("copied", G, "var copy = self", "var copy = self.formal()", mode="stmt")'
-        spec.write_text(f'TESTS = ["GreetingsTests"]\nG = "Greeting.swift"\nMUTANTS = [{mutant}]\n')
-        expected_timed = ("scripts/mutants/Greetings.py: TESTS names GreetingsTests, a PERFORMANCE_TESTS target, "
-                          "whose timed tests run through SwiftPM, which this project doesn't have (--no-swiftpm)")
-        expected_bazel = "copied: a stmt mutant can't replace a declaration"
+        # Bazel and the copy it runs in are replaced: one mutant is caught by the debug tests, one is not.
+        program = (
+            "import runpy, subprocess, sys\n"
+            "sys.argv = ['scripts/mutate.py', 'Greetings']\n"
+            "mutate = runpy.run_path('scripts/mutate.py', run_name='mutate')\n"
+            "scope = mutate['main'].__globals__\n"
+            "def unexpected(*arguments):\n"
+            "    raise AssertionError('the timed tests ran')\n"
+            "scope.update(\n"
+            "    sync_bazel_workspace=lambda *a: None, apply_schemata=lambda *a: None,\n"
+            "    write_targets=lambda *a: print('bundles:', a[2]), save_pins=lambda *a: None,\n"
+            "    bazel=lambda *a, **k: subprocess.CompletedProcess(a, 0, '', ''), bazel_shutdown=lambda: None,\n"
+            "    run_targets=lambda *a: {'caught': ('PASSED', False), 'missed': ('FAILED', False)},\n"
+            "    sync_workspace=unexpected, build=unexpected, run_timed=unexpected)\n"
+            "mutate['main']()\n")
 
-        modules.write_text(offline.replace("PERFORMANCE_TESTS = [\n", 'PERFORMANCE_TESTS = [\n    "GreetingsTests",\n', 1))
-        timed = subprocess.run([sys.executable, "scripts/mutate.py", "Greetings"], cwd=directory, env=environment,
-                               capture_output=True, text=True, timeout=120)
-        modules.write_text(offline)
-        shutil.rmtree(performance)
-        untimed = subprocess.run([sys.executable, "scripts/mutate.py", "Greetings"], cwd=directory, env=environment,
-                                 capture_output=True, text=True, timeout=120)
+        result = subprocess.run([sys.executable, "-c", program], cwd=directory, capture_output=True, text=True, timeout=120,
+                                env={**os.environ, f"{NAME.upper()}_MUTATION_DIR": str(work)})
+        documentation = subprocess.run([sys.executable, "scripts/mutate.py", "--help"], cwd=directory,
+                                       capture_output=True, text=True, timeout=120).stdout
 
-        self.assertNotEqual(timed.returncode, 0)
-        self.assertIn(expected_timed, timed.stderr)
-        self.assertNotIn(expected_bazel, timed.stderr)
-        self.assertNotEqual(untimed.returncode, 0)
-        self.assertIn(expected_bazel, untimed.stderr)
-        self.assertNotIn("SwiftPM", untimed.stderr)
-        self.assertFalse((work / "modules" / "Greetings" / "work").exists())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("bundles: ['//Tests/GreetingsTests']", result.stdout)
+        self.assertIn("Not running the performance tests (GreetingsPerformanceTests)", result.stdout)
+        self.assertRegex(result.stdout, r"(?m)^caught +caught ")
+        self.assertRegex(result.stdout, r"(?m)^missed +SURVIVED .*every test passed; not run: GreetingsPerformanceTests")
+        self.assertIn("1 of 2 caught", result.stdout)
+        self.assertIn("The\nrun says which bundles it skipped", documentation)
+        self.assertNotIn("second copy (WORK)", documentation)
 
     def test_remove_and_add_swiftpm_switch_an_app_between_bazel_alone_and_both_builds(self):
         project = self.project("swiftpm-round-trip", {"type": "app", "ci": False}, "--app")
