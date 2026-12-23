@@ -10,16 +10,18 @@ LOAD_GATE_MAX_LOAD, and until LOAD_GATE_SPACING seconds have passed since the la
 gate let through, on any checkout, so two agents never start at the same moment before the load
 average has seen either. After LOAD_GATE_MAX_WAIT seconds it lets the command through anyway: a
 slow build beats a stalled agent. A subagent's command (the hook's input names an `agent_id`) waits
-at most LOAD_GATE_SUBAGENT_MAX_WAIT seconds instead: a subagent's prompt cache lasts 5 minutes, and
-one held longer writes its whole context again on its next request, while a main thread's cache
-lasts an hour. Other commands pass at once.
+at most LOAD_GATE_SUBAGENT_MAX_WAIT seconds instead. A subagent's prompt cache lasts 300 seconds from
+its last request, so the hold plus the command itself must stay under that, or its next request
+writes its whole context again, which costs more than a build on a busy machine. The short hold
+leaves the command the rest. A main thread's cache lasts an hour. Other commands pass at once.
 
     LOAD_GATE=off            let everything through
     LOAD_GATE_MAX_LOAD=1.0   load average per core above which heavy commands wait
     LOAD_GATE_SPACING=20     seconds between two heavy commands starting
     LOAD_GATE_MAX_WAIT=600   seconds a command waits at most (the hook's timeout is longer)
-    LOAD_GATE_SUBAGENT_MAX_WAIT=240
-                             seconds a subagent's command waits at most, under its 5-minute cache
+    LOAD_GATE_SUBAGENT_MAX_WAIT=60
+                             seconds a subagent's command waits at most; the hold plus the command
+                             must stay under its 300 s cache
     LOAD_GATE_STATE=DIR      where the time of the last admission is kept (~/.cache/load-gate)
 
 It reads the hook's JSON on standard input and always exits 0, so it never blocks a command for
@@ -73,10 +75,10 @@ def setting(name, default):
 
 def max_wait(payload):
     """The seconds the command in hook input `payload` may wait: a subagent's (its input carries an
-    `agent_id`, a main thread's none) stays under its 5-minute prompt cache."""
+    `agent_id`, a main thread's none) is short, to leave the command most of its 300 s prompt cache."""
     longest = setting("LOAD_GATE_MAX_WAIT", 600)
     if payload.get("agent_id"):
-        return min(longest, setting("LOAD_GATE_SUBAGENT_MAX_WAIT", 240))
+        return min(longest, setting("LOAD_GATE_SUBAGENT_MAX_WAIT", 60))
     return longest
 
 

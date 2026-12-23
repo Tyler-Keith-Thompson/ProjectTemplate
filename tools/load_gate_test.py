@@ -170,8 +170,8 @@ class MaxWaitTests(unittest.TestCase):
 
         self.assertEqual(actual, expected)
 
-    def test_a_subagents_command_waits_under_its_five_minute_cache(self):
-        expected = 240
+    def test_a_subagents_command_waits_up_to_one_minute(self):
+        expected = 60
 
         actual = self.max_wait(self.SUBAGENT)
 
@@ -186,9 +186,9 @@ class MaxWaitTests(unittest.TestCase):
         self.assertEqual(actual, expected)
 
     def test_a_subagent_never_waits_longer_than_the_overall_limit(self):
-        expected = 60
+        expected = 30
 
-        actual = self.max_wait(self.SUBAGENT, LOAD_GATE_MAX_WAIT="60")
+        actual = self.max_wait(self.SUBAGENT, LOAD_GATE_MAX_WAIT="30")
 
         self.assertEqual(actual, expected)
 

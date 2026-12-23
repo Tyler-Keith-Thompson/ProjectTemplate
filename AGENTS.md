@@ -231,6 +231,10 @@ Every shell command gets a timeout. macOS has no `timeout`; use
 <!-- !blank:end -->
 - `tools/load-gate` (a Claude Code hook) holds a command that builds or tests while the machine
   is busy, and says how long it waited. `LOAD_GATE=off` turns it off; its docstring has the rest.
+- A subagent runs only the build and tests its change touches, and leaves any run of more than a
+  few minutes, in the background too, to the main session. A subagent's prompt cache lasts 5
+  minutes and the main session's an hour; a subagent that waits longer pays for its whole context
+  again.
 <!-- !blank:begin -->
 - Run suites through Bazel, not `swift test --filter`. <!-- swiftpm:line -->
 - First-party warnings are errors (`tools/swift_rules.bzl`); dependencies build quietly. Fix the
@@ -570,7 +574,8 @@ have.
      the spec's `TESTS`, simulator targets included, so a mutant in code under
      `#if canImport(UIKit)` is caught there. Commit `scripts/mutants/<Module>.pins.json`, the
      tests that caught each mutant: a later run reruns a mutant only when what its tests are
-     built from changed, and then only those tests.
+     built from changed, and then only those tests. A subagent never runs `just mutate` or a suite
+     of more than a few minutes: it writes the spec and hands back, and the main session runs them.
 <!-- mutation:end -->
 <!-- fuzz:begin -->
    - a fuzz target in `Fuzz/Sources/Fuzz<Module>` checking the new code against a model after
