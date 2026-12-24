@@ -1285,7 +1285,8 @@ class TemplateCommandTests(unittest.TestCase):
 
     def test_blank_settings_keep_the_hooks_and_drop_the_swift_builds_permissions(self):
         template_settings = json.loads((self.template / ".claude" / "settings.json").read_text())
-        expected_allow = ["Bash(just *)", "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)"]
+        expected_allow = ["Bash(just *)", "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)",
+                          "Bash(tools/load-gate --wait *)"]
 
         directory = self.render_blank("blank-settings")
 

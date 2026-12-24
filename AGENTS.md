@@ -230,7 +230,8 @@ Every shell command gets a timeout. macOS has no `timeout`; use
   or copies of the repo, and shut down any extra Bazel server you start.
 <!-- !blank:end -->
 - `tools/load-gate` (a Claude Code hook) holds a command that builds or tests while the machine
-  is busy, and says how long it waited. `LOAD_GATE=off` turns it off; its docstring has the rest.
+  is busy, and says how long it waited. A `run_in_background` command waits in its own job, so the
+  session stays free. `LOAD_GATE=off` turns it off; its docstring has the rest.
 - A subagent runs only the build and tests its change touches, and leaves any run of more than a
   few minutes, in the background too, to the main session. A subagent's prompt cache lasts 5
   minutes and the main session's an hour; a subagent that waits longer pays for its whole context

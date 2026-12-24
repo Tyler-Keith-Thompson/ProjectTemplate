@@ -78,7 +78,7 @@ numbering intact.
 | Embedded type | `templates/embedded/`, `FIRMWARE_MODULES` in `scripts/modules.py` | `embedded_swift_module` per firmware module and `embedded_swift_firmware` (`tools/embedded.bzl`); the ESP-IDF build runs Bazel before compiling the app, checks the modules' architecture against the chip's, and keeps the GOT that Swift's position-independent code needs (`Firmware/main/swift.lf`) |
 | Example module | `Sources/Greetings`, `Tests/GreetingsTests` | The house style: composable value type, a plain spelling that throws (trap and `checked:` spellings with exit tests under `performance`, dormant `//|` lines here, so the template's own build tests the throwing one), hand-worked, edge and property tests |
 | Agent instructions | `AGENTS.md` (`CLAUDE.md` includes it), `docs/agents/` | AGENTS.md, which every agent session loads: layout, commands, building blocks, feature checklist, house rules, API conventions, each a short rule. The step-by-step how-tos for one kind of change (each `scripts/modules.py` table, resources, generated sources, macros, command plugins, the Swift floor and CI image, WASI, the simulated benchmark baseline) are files in `docs/agents/` that AGENTS.md points to, so a session reads one only for that change. Put a new how-to there, not in AGENTS.md; a file only an option renders goes in that option's `remove_unless` in bootstrap.sh (`wasm.md`, `benchmarks.md`) |
-| Claude permissions | `.claude/settings.json` | `just`, `bazel build/test/query`, read-only git |
+| Claude permissions | `.claude/settings.json` | `just`, `bazel build/test/query`, read-only git, `tools/load-gate --wait` (the line the load gate puts before a background command) |
 
 
 ## Checking a change
