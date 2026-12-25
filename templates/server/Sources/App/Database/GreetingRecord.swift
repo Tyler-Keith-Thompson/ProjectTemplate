@@ -4,7 +4,7 @@ import Foundation
 /// One greeting served: the name greeted and when. An example model; replace it with the first
 /// real one.
 ///
-/// Fluent models are classes, so this is the one place the value-type rule gives way.
+/// A class because Fluent requires its models to be.
 final class GreetingRecord: Model, @unchecked Sendable {
     static let schema = "greetings"
 

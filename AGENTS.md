@@ -284,9 +284,8 @@ CI runs the same script in `.github/workflows/WASI.yml`. <!-- ci:line -->
 <!-- database:begin -->
 - The database is SQLite through Fluent: the file at `DATABASE_PATH`, else memory, which each
   test's application gets a fresh one of. Add a migration for every schema change, after the
-  existing ones in `configure(_:)`; never edit one that has shipped. Fluent models are classes
-  (`final class …: Model, @unchecked Sendable`), the one exception to the value-type rule; keep
-  them internal to `App`.
+  existing ones in `configure(_:)`; never edit one that has shipped. Fluent requires its models
+  to be classes (`final class …: Model, @unchecked Sendable`); keep them internal to `App`.
 <!-- database:end -->
 - The Docker image builds with SwiftPM from `Package.swift`, pinned by `swift/Package.resolved`
   (the same pins Bazel uses), so `just spm` must build too.
@@ -723,7 +722,9 @@ first, with the project's own build and tests. <!-- blank:line -->
   Write it yourself only when nothing fits: the package can't support the platforms, can't meet
   a measured performance need, or would pull in far more than the job needs. Say which package
   was rejected and why in the commit message.
-- Public types are value types. Mutation returns a new value or is a clearly named `mutating`
+- Public types are value types by default. Use a reference type (a class or an actor) where callers
+  need reference semantics: identity, state they share, or a lifetime to manage (a subscription
+  that cancels when released). Mutation returns a new value or is a clearly named `mutating`
   method; no shared mutable state reached through globals.
 - Use the standard library's `Atomic`/`Mutex` or swift-atomics for shared state. No hand-rolled
   atomics.
@@ -908,7 +909,7 @@ library with none of that can skip this section.
 <!-- performance:begin -->
 ### Performance patterns
 
-- Public types are copy-on-write structs, `@frozen`, with `@usableFromInline` internals.
+- Public value types are copy-on-write structs, `@frozen`, with `@usableFromInline` internals.
   Hot generic code is `@inlinable`; parameters are `some` generics, never `any`.
 - Copy-on-write: the uniqueness check is inlined and the reallocation slow path is
   `@inline(never)`. Bulk mutations check uniqueness once, outside the loop.
