@@ -488,10 +488,12 @@ TEST_TARGETS = [
 # process of the host.
 TEST_EXECUTABLES = {}
 
-# Test targets that read this repository's own Swift sources (an architecture or lint-style test),
-# by name. Bazel runs a test from its runfiles, not the checkout, so the target's swift_test gets
-# every module's, compiler plugin's and executable's Swift files there (`data`), at their paths from
-# the root, and the test runs in that root. An edit to any of them reruns it.
+# Test targets that read this repository's own Swift sources (an architecture or lint-style test) or
+# DocC pages (one that compares a page with what it documents), by name. Bazel runs a test from its
+# runfiles, not the checkout, so the target's swift_test gets every module's, compiler plugin's and
+# executable's Swift files there (`data`), and the Markdown pages of each module's and executable's
+# `.docc` catalog, at their paths from the root, and the test runs in that root. An edit to any of
+# them reruns it.
 # Package.swift, which marks the root, comes with them.  # swiftpm:line
 # SwiftPM runs tests against the checkout itself.  # swiftpm:line
 # Not for a target the simulator alone runs, and a target's Performance/ tests don't get them.
@@ -2220,16 +2222,17 @@ def env_inherit_attr(name):
 
 
 def sources_bazel():
-    """The `srcs` filegroup a module's or executable's BUILD.bazel ends with, its Swift files for the
-    tests that read them (SOURCE_READING_TESTS), or nothing when no test does. A compiler plugin's
-    BUILD.bazel has one already (macro_build_bazel)."""
+    """The `srcs` filegroup a module's or executable's BUILD.bazel ends with, its Swift files and
+    DocC pages for the tests that read them (SOURCE_READING_TESTS), or nothing when no test does. A
+    compiler plugin's BUILD.bazel has one already (macro_build_bazel), of Swift files alone, since
+    the plugin compiles it."""
     if not SOURCE_READING_TESTS:
         return ""
     return (
-        "\n# The Swift files, which tests read as data (SOURCE_READING_TESTS in scripts/modules.py).\n"
+        "\n# The Swift files and DocC pages, which tests read as data (SOURCE_READING_TESTS in scripts/modules.py).\n"
         "filegroup(\n"
         '    name = "srcs",\n'
-        '    srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]),\n'
+        '    srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]) + glob(["*.docc/**/*.md"], allow_empty = True),\n'
         '    visibility = ["//Tests:__subpackages__"],\n'
         ")\n"
     )

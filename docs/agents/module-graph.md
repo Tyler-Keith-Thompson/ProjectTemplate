@@ -162,10 +162,12 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   of its own: `docs/agents/windows.md` (Child processes) says how a test finds and signals it. <!-- windows:line -->
   WASI's test runners can't start a process; `WASI_EXECUTABLES` runs an executable there instead <!-- wasm:line -->
   (`docs/agents/wasm.md`, Executables). <!-- wasm:line -->
-- Let a test read this repository's own Swift sources (an architecture or lint-style test): the test
-  target's name in `SOURCE_READING_TESTS`, then `just modules`. Bazel puts the Swift files of every
-  module, compiler plugin and executable in its `swift_test`'s runfiles (`data`), at their paths from
-  the root, and runs the test in that root. An edit to any of them reruns the test.
+- Let a test read this repository's own Swift sources (an architecture or lint-style test) or DocC
+  pages (one that compares a page with the code it documents): the test target's name in
+  `SOURCE_READING_TESTS`, then `just modules`. Bazel puts the Swift files of every module, compiler
+  plugin and executable in its `swift_test`'s runfiles (`data`), with the Markdown pages of their
+  `.docc` catalogs (nested folders included; a plugin has no catalog), at their paths from the root,
+  and runs the test in that root. An edit to any of them reruns the test.
   Package.swift is there too. Find the root by walking up from `#filePath`, which is relative to it <!-- swiftpm:line -->
   under Bazel and absolute, in the checkout, under SwiftPM. <!-- swiftpm:line -->
   Bazel makes `#filePath` relative to that root too. <!-- !swiftpm:line -->

@@ -3091,7 +3091,9 @@ class TemplateCommandTests(unittest.TestCase):
         expected = ('    data = [\n        "//Sources/Greeter",\n        "//:Package.swift",\n        "//Sources/Greetings:srcs",\n'
                     f'        "//Sources/Greeter:srcs",\n        "//Sources/{NAME}:srcs",\n    ],\n'
                     '    env = {\n        "Greeter": "$(rootpath //Sources/Greeter)",\n    },\n')
-        filegroup = 'filegroup(\n    name = "srcs",\n    srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]),\n'
+        # The Swift files and the DocC pages, in a catalog's folders too.
+        filegroup = ('filegroup(\n    name = "srcs",\n    srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]) + '
+                     'glob(["*.docc/**/*.md"], allow_empty = True),\n')
 
         modules.write_text(original
                            .replace("EXECUTABLES = [\n", 'EXECUTABLES = [\n    ("Greeter", "Greets.", ["Greetings"]),\n', 1)
@@ -3111,6 +3113,24 @@ class TemplateCommandTests(unittest.TestCase):
         modules.write_text(original)
         self.assertEqual(run(sys.executable, "scripts/modules.py", cwd=directory).returncode, 0)
         self.assertNotIn("filegroup(", (directory / "Sources" / "Greetings" / "BUILD.bazel").read_text())
+
+    def test_a_source_reading_test_leaves_a_compiler_plugins_filegroup_to_its_swift_files(self):
+        directory = self.render(self.scratch / "source-reading-plugin", "--library")
+        modules = directory / "scripts" / "modules.py"
+        package = '    ("swift-syntax", "https://github.com/swiftlang/swift-syntax", "range:603.0.0..<605.0.0"),\n'
+        plugin = '("DemoMacros", "Macros", "Expands #demo.", ["swift-syntax/SwiftCompilerPlugin"])'
+        modules.write_text(modules.read_text()
+                           .replace("PACKAGES = [\n", "PACKAGES = [\n" + package, 1)
+                           .replace("MACROS = []", f"MACROS = [{plugin}]", 1)
+                           .replace("SOURCE_READING_TESTS = []", 'SOURCE_READING_TESTS = ["GreetingsTests"]', 1))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = (directory / "Sources" / "DemoMacros" / "BUILD.bazel").read_text()
+        self.assertEqual(build.count("filegroup("), 1)
+        self.assertNotIn(".md", build)
+        self.assertIn('"//Sources/DemoMacros:srcs"', (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text())
 
     def test_a_source_reading_test_takes_no_manifest_in_a_project_without_swiftpm(self):
         directory = self.render(self.scratch / "source-reading-no-swiftpm", "--mcp", "--no-swiftpm")
