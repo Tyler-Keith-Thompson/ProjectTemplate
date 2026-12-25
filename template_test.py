@@ -4718,6 +4718,47 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("the plugin OtherMacros depends on the example module Support, so it must be in EXAMPLE_MODULES", actual["example"])
         self.assertEqual(listed.returncode, 0, listed.stderr)
 
+    def test_an_umbrella_in_testing_modules_imports_the_modules_that_import_testing(self):
+        directory = self.render(self.scratch / "testing-umbrella", "--library")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text().replace("TESTING_MODULES = []", 'TESTING_MODULES = [PROJECT, "Greetings"]', 1))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("@_exported import Greetings\n", (directory / "Sources" / NAME / f"{NAME}.swift").read_text())
+        for module in (NAME, "Greetings"):
+            build = (directory / "Sources" / module / "BUILD.bazel").read_text()
+            self.assertEqual(build.count("    always_include_developer_search_paths = True,\n"), 2, module)
+
+    def test_check_refuses_a_testing_module_in_an_ordinary_umbrella_or_under_an_executable(self):
+        directory = self.render(self.scratch / "testing-umbrella-refusals", "--library")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        listed = {
+            "in the umbrella": ('["Greetings"]', "[]", ""),
+            "under an executable": ('["Greetings"]', '["Greetings"]', '["Greetings"]'),
+            "an unknown module beside the umbrella": ('[PROJECT, "Missing"]', "[]", ""),
+        }
+        expected = {
+            "in the umbrella": "Greetings imports Testing, so the umbrella must leave it out: list it in NON_UMBRELLA_MODULES",
+            "under an executable": "the executable Greeter depends on Greetings, which imports Testing, a test-only library",
+            "an unknown module beside the umbrella": "TESTING_MODULES names unknown module Missing",
+        }
+        actual = {}
+
+        for case, (testing, outside, executable) in listed.items():
+            text = (original.replace("NON_UMBRELLA_MODULES = []", f"NON_UMBRELLA_MODULES = {outside}", 1)
+                    .replace("\nTESTING_MODULES = []", f"\nTESTING_MODULES = {testing}", 1))
+            if executable:
+                text = text.replace("EXECUTABLES = [\n", f'EXECUTABLES = [\n    ("Greeter", "Greets.", {executable}),\n', 1)
+            modules.write_text(text)
+            actual[case] = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        for case, message in expected.items():
+            self.assertNotEqual(actual[case].returncode, 0, case)
+            self.assertIn(message, actual[case].stderr, case)
+
     def test_update_reports_no_duplicate_for_a_statement_the_files_already_repeat(self):
         # The project adds a check of its own, and the template another elsewhere, each with an
         # `if "/" in d:` that scripts/modules.py's checks already hold several of.

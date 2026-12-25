@@ -189,6 +189,10 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   paths, which rules_swift gives testonly targets alone; the generator gives them to its
   `swift_library` and its docs' symbol graph. A module that depends on it must be listed too, and no
   executable may (`check()` enforces both).
+- Give a package that adopters import from test targets alone (assertions, architecture rules) an
+  umbrella over modules that import Swift Testing: the project's own name in `TESTING_MODULES`
+  beside theirs, then `just modules`. They stay out of `NON_UMBRELLA_MODULES`, and
+  `import ProjectName` then needs Testing itself.
 
 ## Packages
 

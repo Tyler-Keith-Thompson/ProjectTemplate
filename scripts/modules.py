@@ -374,7 +374,9 @@ NON_UMBRELLA_MODULES = []
 # too (`always_include_developer_search_paths`), as does their symbol graph extraction for the docs.
 # Not `testonly`: their docs and anything shipped that depends on them would have to be as well.
 # A module that depends on one is one too, and the umbrella leaves them out (NON_UMBRELLA_MODULES),
-# so `import ProjectName` never needs Testing.
+# so `import ProjectName` never needs Testing. The exception is a package adopters import from test
+# targets alone (bylaws, assertions): list the project's own name here too, and its generated
+# umbrella, which then needs Testing itself, imports the others.
 TESTING_MODULES = []
 
 # Resources, by target name: a module from MODULES, a test target from TEST_TARGETS, or the
@@ -1154,11 +1156,12 @@ def check():
     # watchos:end
     # app:end
     for name in TESTING_MODULES:
-        assert name in names, f"TESTING_MODULES names unknown module {name}"
+        assert name in names or (name == PROJECT and umbrella()), f"TESTING_MODULES names unknown module {name}"
         assert name not in IOS_MODULES, f"{name} is an iOS module, which the app ships, so it can't import Testing"
         #| assert name not in FIRMWARE_MODULES, f"{name} is a firmware module, and Embedded Swift has no Testing"  # embedded:line
-        assert not umbrella() or name in NON_UMBRELLA_MODULES + EXAMPLE_MODULES, \
-            f"{name} imports Testing, so the umbrella must leave it out: list it in NON_UMBRELLA_MODULES"
+        assert not umbrella() or PROJECT in TESTING_MODULES or name in NON_UMBRELLA_MODULES + EXAMPLE_MODULES, (
+            f"{name} imports Testing, so the umbrella must leave it out: list it in NON_UMBRELLA_MODULES (or, in a "
+            f"package adopters import from test targets alone, list {PROJECT} in TESTING_MODULES too)")
     for name, _, _, deps in MODULES:
         if name not in TESTING_MODULES:
             for d in deps:
