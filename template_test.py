@@ -4124,6 +4124,46 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertEqual(status, 0, f"{version}: {stderr}")
             self.assertIn(line, manifest, version)
 
+    def test_package_traits_gives_both_manifests_the_same_traits_the_empty_set_included(self):
+        directory = self.render(self.scratch / "package-traits", "--library")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text().replace("APPLE_ONLY_PACKAGES = []", 'APPLE_ONLY_PACKAGES = ["swift-property-based"]', 1)
+        defaults = '.package(url: "https://github.com/x-sheep/swift-property-based", from: "2.0.1"),\n'
+        expected = {
+            '{}': defaults,
+            '{"swift-property-based": []}': defaults.replace('"),', '", traits: []),'),
+            '{"swift-property-based": ["default", "Extra"]}': defaults.replace('"),', '", traits: ["default", "Extra"]),'),
+        }
+        actual = {}
+
+        for table in expected:
+            modules.write_text(original.replace("PACKAGE_TRAITS = {}", f"PACKAGE_TRAITS = {table}", 1))
+            result = run(sys.executable, "scripts/modules.py", cwd=directory)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            actual[table] = [(directory / manifest).read_text() for manifest in ("Package.swift", "swift/Package.swift")]
+
+        for table, line in expected.items():
+            for manifest in actual[table]:
+                self.assertIn(line, manifest, table)
+                self.assertIn('.package(url: "https://github.com/Tyler-Keith-Thompson/SwiftPRNG", .upToNextMinor(from: "0.0.1")),\n', manifest)
+
+    def test_check_refuses_package_traits_of_an_unknown_package_not_in_a_list_or_repeated(self):
+        directory = self.render(self.scratch / "package-traits-refusals", "--library")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        cases = [
+            ('{"missing": []}', "PACKAGE_TRAITS names unknown package missing"),
+            ('{"swiftprng": "Extra"}', "PACKAGE_TRAITS gives swiftprng 'Extra', not a list of traits"),
+            ('{"swiftprng": ["Extra", "Extra"]}', "PACKAGE_TRAITS lists a trait of swiftprng more than once"),
+        ]
+        for table, expected_message in cases:
+            modules.write_text(original.replace("PACKAGE_TRAITS = {}", f"PACKAGE_TRAITS = {table}", 1))
+
+            result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+            self.assertNotEqual(result.returncode, 0, table)
+            self.assertIn(expected_message, result.stderr)
+
     def test_package_swift_leaves_out_a_package_no_target_uses_with_or_without_ios_modules(self):
         row = '    ("swift-unused", "https://github.com/example/swift-unused", "1.0.0"),\n'
         url = "https://github.com/example/swift-unused"

@@ -182,6 +182,13 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
 
 - Add an external package: a row in `PACKAGES`, its `swiftpkg_<identity>` repository in
   `MODULE.bazel`'s `use_repo`, then `just modules` and `just resolve`.
+- Choose which of a package's traits to build with (to drop a command-line tool it turns on by
+  default, say): its identity and the traits in `PACKAGE_TRAITS` (`{"swift-example": []}`), then
+  `just modules` and `just resolve`. Package.swift and `swift/Package.swift` get the same <!-- swiftpm:line -->
+  `just modules` and `just resolve`. `swift/Package.swift` gets <!-- !swiftpm:line -->
+  `traits: [...]`, which replaces the package's default traits, so an empty list turns them all
+  off; add `"default"` to keep them beside others. `check()` refuses an identity that isn't in
+  `PACKAGES`.
 - Generate mocks: uncomment the Mockable row in `PACKAGES`, add `mockable/Mockable` to the
   module that declares the protocol and to its test target, add `swiftpkg_mockable` to
   `use_repo`, then `just modules` and `just resolve`. The generator defines `MOCKING` for that

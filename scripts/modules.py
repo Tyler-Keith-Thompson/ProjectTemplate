@@ -94,6 +94,12 @@ PACKAGES = [
     # swiftui:end
 ]
 
+# The traits a package is built with, by identity from PACKAGES: {"<identity>": ["<Trait>", ...]}.
+# Both manifests get `traits: [...]`, which replaces the package's default traits, so an empty list
+# turns them all off. A package not listed keeps its defaults, and so does one whose list holds
+# "default" (SwiftPM's own `.defaults`), beside the others named. {"swift-example": []}
+PACKAGE_TRAITS = {}
+
 # Packages that only Apple platforms build (Objective-C, or wrappers of Apple frameworks), by
 # identity. Package.swift declares them only on an Apple host (`#if canImport(Darwin)`), since
 # SwiftPM builds every package's plugins and theirs may not build elsewhere, and links their
@@ -1009,6 +1015,10 @@ def check():
         assert ":" in version or not version.startswith("0."), (
             f"PACKAGES gives {name} {version!r}, a 0.x release whose minor releases may break its API: "
             f"write \"minor:{version}\" for its patch releases, or exact:/range: to say otherwise")
+    for name, traits in PACKAGE_TRAITS.items():
+        assert name in packages, f"PACKAGE_TRAITS names unknown package {name}"
+        assert isinstance(traits, list), f"PACKAGE_TRAITS gives {name} {traits!r}, not a list of traits"
+        assert len(traits) == len(set(traits)), f"PACKAGE_TRAITS lists a trait of {name} more than once"
     # wasi:begin
     for name in NON_WASI_PACKAGES:
         assert name in packages, f"NON_WASI_PACKAGES names unknown package {name}"
@@ -1353,6 +1363,15 @@ def requirement(version):
     return f'from: "{version}"'
 
 
+def package_declaration(package):
+    """The `.package(...)` that declares `package`, a row of PACKAGES, in a manifest, with the traits
+    PACKAGE_TRAITS gives it."""
+    identity, url, version = package
+    traits = PACKAGE_TRAITS.get(identity)
+    traits_argument = "" if traits is None else f", traits: [{', '.join(swift_string(t) for t in traits)}]"
+    return f'.package(url: "{url}", {requirement(version)}{traits_argument})'
+
+
 def version_range(version):
     """The (lower, upper) bounds of a `range:<lower>..<<upper>` version, as written."""
     lower, _, upper = version.removeprefix("range:").partition("..<")
@@ -1578,7 +1597,7 @@ def package_swift():
     ]
     apple_packages = [p for p in package_dependencies() if p[0] in APPLE_ONLY_PACKAGES]
     if apple_packages:
-        apple_dependencies = [f'    .package(url: "{url}", {requirement(version)}),' for _, url, version in apple_packages]
+        apple_dependencies = [f"    {package_declaration(p)}," for p in apple_packages]
         lines += [
             "// Packages only Apple platforms build (APPLE_ONLY_PACKAGES in scripts/modules.py), declared on an",
             "// Apple host alone, since SwiftPM builds every package's plugins and theirs may not build",
@@ -1683,7 +1702,7 @@ def package_swift():
     lines += ["]", ""]
     if plain_packages or not apple_packages:
         lines += ["let dependencies: [Package.Dependency] = ["]
-        lines += [f'    .package(url: "{url}", {requirement(version)}),' for _, url, version in plain_packages]
+        lines += [f"    {package_declaration(p)}," for p in plain_packages]
         lines += ["]" + added]
     else:
         lines += ["let dependencies: [Package.Dependency] = appleOnlyDependencies"]
@@ -1804,7 +1823,7 @@ def target_list():
 
 
 def dependency_manifest():
-    deps = "".join(f'        .package(url: "{url}", {requirement(version)}),\n' for _, url, version in PACKAGES)
+    deps = "".join(f"        {package_declaration(p)},\n" for p in PACKAGES)
     return (
         f"// swift-tools-version: {SWIFT}\n"
         "import PackageDescription\n\n"
