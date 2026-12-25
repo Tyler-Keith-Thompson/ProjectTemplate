@@ -165,15 +165,20 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
 - Let a test read this repository's own Swift sources (an architecture or lint-style test) or DocC
   pages (one that compares a page with the code it documents): the test target's name in
   `SOURCE_READING_TESTS`, then `just modules`. Bazel puts the Swift files of every module, compiler
-  plugin and executable in its `swift_test`'s runfiles (`data`), with the Markdown pages of their
-  `.docc` catalogs (nested folders included; a plugin has no catalog), at their paths from the root,
-  and runs the test in that root. An edit to any of them reruns the test.
+  plugin, executable and test target (`Performance/` included) and of the test-support module in its
+  `swift_test`'s runfiles (`data`), with the Markdown pages of the modules' and executables' `.docc`
+  catalogs (nested folders included), at their paths from the root, and runs the test in that root.
+  An edit to any of them reruns the test. `Tests/CompileFailures` stays out: its fixtures break on
+  purpose, so a test that reads the checkout itself should skip that directory. <!-- swiftpm:line -->
+  purpose. <!-- !swiftpm:line -->
   Package.swift is there too. Find the root by walking up from `#filePath`, which is relative to it <!-- swiftpm:line -->
   under Bazel and absolute, in the checkout, under SwiftPM. <!-- swiftpm:line -->
-  Bazel makes `#filePath` relative to that root too. <!-- !swiftpm:line -->
+  `MODULE.bazel` is there too. Find the root by walking up to it from `#filePath`, which is relative <!-- !swiftpm:line -->
+  to that root. <!-- !swiftpm:line -->
   The files in the runfiles are symbolic links, so an enumeration that keeps only regular files
   finds none: assert that the test read a file it knows. A target's `Performance/` tests don't get
   the sources.
+  `Tests/ArchitectureTests` is one (`docs/agents/architecture-tests.md`). <!-- architecture:line -->
   Under `just mutate` the test reads the mutated module with its mutants written into it. <!-- mutation:line -->
   `check()` refuses a name that isn't a test target, and a simulator-only target.
 - Add an example module (a demo app's views, a sample server's routes): a row in `MODULES` and its

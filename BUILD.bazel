@@ -165,6 +165,11 @@ docc_site(
 # scripts/modules.py). # swiftpm:line
 # Each benchmark's measurement stages it too (Benchmarks/BUILD.bazel). # benchmarks:line
 exports_files(["Package.swift"])  # swiftpm:line
+# !swiftpm:begin
+#| # The file that marks the root, for the tests that read the repository's sources
+#| # (SOURCE_READING_TESTS in scripts/modules.py).
+#| exports_files(["MODULE.bazel"])
+# !swiftpm:end
 # swiftpm:begin
 
 # Package.swift must name the same targets with the same dependencies as the Bazel graph, so a

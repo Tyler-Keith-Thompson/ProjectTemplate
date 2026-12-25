@@ -27,6 +27,8 @@
 #                           diagnostics a test pins (pointfreeco/swift-compilation-testing), in
 #                           Tests/GreetingsCompilationTests, under Bazel and SwiftPM, and for the iOS
 #                           simulator in Tests/GreetingsIOSCompilationTests, under Bazel on a Mac.
+#   --architecture          Architecture tests: the owner's conventions (StandardByLaws) checked over
+#                           Sources/ and Tests/ in Tests/ArchitectureTests.
 #   --wasm                  Library or embedded: test on wasm32-wasi under wasmtime (a 32-bit
 #                           `Int`), `just wasi-test`; with CI, a job runs it too
 #                           (.github/workflows/WASI.yml, which CI calls).
@@ -86,7 +88,7 @@
 #                           with SwiftPM (--benchmarks, --compilation, --fuzz, --differential, --wasm)
 #                           need it.
 #   --no-benchmarks, --no-mutation, --no-fuzz,
-#                           --no-differential, --no-compilation, --no-wasm, --no-explore, --no-views, --no-examples, --no-ios, --no-simulator,
+#                           --no-differential, --no-compilation, --no-architecture, --no-wasm, --no-explore, --no-views, --no-examples, --no-ios, --no-simulator,
 #                           --no-watchos, --no-tvos, --no-visionos, --no-android, --no-windows, --no-performance, --no-fly,
 #                           --no-database, --no-trunk
 #   --yes, -y               Ask nothing.
@@ -98,14 +100,15 @@
 # templates/ios/, the app type, --ios and --simulator templates/simulator/, --watchos,
 # --tvos and --visionos templates/<platform>/ and templates/apple_simulator/, the app type with
 # --watchos templates/watch_app/, a library with any of
-# --ios, --simulator and those templates/apple_docs/, --compilation templates/compilation/, --android
+# --ios, --simulator and those templates/apple_docs/, --compilation templates/compilation/,
+# --architecture templates/architecture/, --android
 # templates/android/, --windows templates/windows/, and CI adds templates/ci/: the GitHub Actions workflows, kept there so
 # the template repository runs none of them. Each optional piece keeps or drops the sections marked
 # for it (.github/docs/working-on-the-template.md, "Optional pieces").
 set -euo pipefail
 
 usage() {
-    sed -n '3,91p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '3,93p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit "${1:-1}"
 }
 
@@ -115,6 +118,7 @@ MUTATION=""
 FUZZ=""
 DIFFERENTIAL=""
 COMPILATION=""
+ARCHITECTURE=""
 WASM=""
 EXPLORE=""
 VIEWS=""
@@ -155,6 +159,8 @@ while [ $# -gt 0 ]; do
         --no-differential) DIFFERENTIAL=false ;;
         --compilation) COMPILATION=true ;;
         --no-compilation) COMPILATION=false ;;
+        --architecture) ARCHITECTURE=true ;;
+        --no-architecture) ARCHITECTURE=false ;;
         --wasm) WASM=true ;;
         --no-wasm) WASM=false ;;
         --explore) EXPLORE=true ;;
@@ -267,7 +273,8 @@ esac
 # build with them.
 if [ "$TYPE" = blank ]; then
     for option in "benchmarks:$BENCHMARKS" "mutation:$MUTATION" "fuzz:$FUZZ" "differential:$DIFFERENTIAL" \
-        "compilation:$COMPILATION" "wasm:$WASM" "explore:$EXPLORE" "views:$VIEWS" "examples:$EXAMPLES" "ios:$IOS" \
+        "compilation:$COMPILATION" "architecture:$ARCHITECTURE" "wasm:$WASM" "explore:$EXPLORE" "views:$VIEWS" \
+        "examples:$EXAMPLES" "ios:$IOS" \
         "simulator:$SIMULATOR_OPTION" "watchos:$WATCHOS" "tvos:$TVOS" "visionos:$VISIONOS" "android:$ANDROID" \
         "windows:$WINDOWS" "performance:$PERFORMANCE" "fly:$FLY" "database:$DATABASE" "ci:$CI" "trunk:$TRUNK"; do
         if [ "${option#*:}" = true ]; then
@@ -282,7 +289,7 @@ if [ "$TYPE" = blank ]; then
         exit 1
     fi
     SWIFTPM=true
-    BENCHMARKS=false MUTATION=false FUZZ=false DIFFERENTIAL=false COMPILATION=false WASM=false EXPLORE=false
+    BENCHMARKS=false MUTATION=false FUZZ=false DIFFERENTIAL=false COMPILATION=false ARCHITECTURE=false WASM=false EXPLORE=false
     VIEWS=false EXAMPLES=false IOS=false SIMULATOR_OPTION=false WATCHOS=false TVOS=false VISIONOS=false
     ANDROID=false WINDOWS=false PERFORMANCE=false FLY=false DATABASE=false CI=false TRUNK=false
 fi
@@ -471,6 +478,7 @@ MUTATION="$(ask_unset "$MUTATION" "Mutation testing?")"
 FUZZ="$(ask_unset "$FUZZ" "Fuzzing with libFuzzer?")"
 DIFFERENTIAL="$(ask_unset "$DIFFERENTIAL" "Differential testing?")"
 COMPILATION="$(ask_unset "$COMPILATION" "Compile-time tests (swift-compilation-testing)?")"
+ARCHITECTURE="$(ask_unset "$ARCHITECTURE" "Architecture tests (StandardByLaws)?")"
 
 LIBRARY=false
 SERVER=false
@@ -512,7 +520,7 @@ MACOS_DOCS=false
 { [ "$VIEWS" = true ] || [ "$APPLE_DOCS" = true ]; } && MACOS_DOCS=true
 
 if [ "$RENDER_ONLY" = false ]; then
-    echo "Creating $NAME ($TYPE; benchmarks: $BENCHMARKS, mutation: $MUTATION, fuzz: $FUZZ, differential: $DIFFERENTIAL, compilation: $COMPILATION, wasm: $WASM, explore: $EXPLORE, views: $VIEWS, examples: $EXAMPLES, ios: $IOS, simulator: $SIMULATOR_OPTION, watchos: $WATCHOS, tvos: $TVOS, visionos: $VISIONOS, android: $ANDROID, windows: $WINDOWS, performance: $PERFORMANCE, fly: $FLY, database: $DATABASE, ci: $CI, trunk: $TRUNK, swiftpm: $SWIFTPM) at $DEST"
+    echo "Creating $NAME ($TYPE; benchmarks: $BENCHMARKS, mutation: $MUTATION, fuzz: $FUZZ, differential: $DIFFERENTIAL, compilation: $COMPILATION, architecture: $ARCHITECTURE, wasm: $WASM, explore: $EXPLORE, views: $VIEWS, examples: $EXAMPLES, ios: $IOS, simulator: $SIMULATOR_OPTION, watchos: $WATCHOS, tvos: $TVOS, visionos: $VISIONOS, android: $ANDROID, windows: $WINDOWS, performance: $PERFORMANCE, fly: $FLY, database: $DATABASE, ci: $CI, trunk: $TRUNK, swiftpm: $SWIFTPM) at $DEST"
 fi
 
 mkdir -p "$DEST"
@@ -594,6 +602,7 @@ if [ "$VIEWS" = true ]; then
     copy_template templates/views --exclude '.DS_Store'
 fi
 [ "$COMPILATION" = true ] && copy_template templates/compilation --exclude '.DS_Store'
+[ "$ARCHITECTURE" = true ] && copy_template templates/architecture --exclude '.DS_Store'
 if [ "$EXAMPLES" = true ]; then
     copy_template templates/examples --exclude '.DS_Store' --exclude '.build' --exclude '.swiftpm'
 fi
@@ -682,7 +691,7 @@ done
 #                                                       it stops the render, naming file and line
 #
 # <comment> is #, // or <!--. Blocks nest; a line is kept when every enclosing block is.
-python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "compilation=$COMPILATION" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "tvos=$TVOS" "visionos=$VISIONOS" "android=$ANDROID" "windows=$WINDOWS" "apple_simulator=$APPLE_SIMULATOR" "apple_docs=$APPLE_DOCS" "macos_docs=$MACOS_DOCS" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "blank=$BLANK" "fly=$FLY" \
+python3 - "$DEST" "benchmarks=$BENCHMARKS" "mutation=$MUTATION" "fuzz=$FUZZ" "differential=$DIFFERENTIAL" "compilation=$COMPILATION" "architecture=$ARCHITECTURE" "wasm=$WASM" "explore=$EXPLORE" "views=$VIEWS" "examples=$EXAMPLES" "ios=$IOS" "simulator=$SIMULATOR" "watchos=$WATCHOS" "tvos=$TVOS" "visionos=$VISIONOS" "android=$ANDROID" "windows=$WINDOWS" "apple_simulator=$APPLE_SIMULATOR" "apple_docs=$APPLE_DOCS" "macos_docs=$MACOS_DOCS" "performance=$PERFORMANCE" "swiftui=$SWIFTUI" "wasi=$WASI" "library=$LIBRARY" "server=$SERVER" "embedded=$EMBEDDED" "mcp=$MCP" "app=$APP" "blank=$BLANK" "fly=$FLY" \
     "database=$DATABASE" "litestream=$LITESTREAM" "ci=$CI" "trunk=$TRUNK" "swiftpm=$SWIFTPM" "template=false" <<'PY'
 import pathlib, re, sys
 
@@ -776,13 +785,13 @@ if COMMIT="$(git -C "$TEMPLATE" rev-parse --verify HEAD 2>/dev/null)"; then
         MODIFIED=true
         echo "Note: the template has uncommitted changes, so the stamp in .template.json is approximate." >&2
     fi
-    python3 - "$DEST/.template.json" "$COMMIT" "$NAME" "$TYPE" "$BENCHMARKS" "$MUTATION" "$FUZZ" "$DIFFERENTIAL" "$COMPILATION" "$WASM" "$EXPLORE" "$VIEWS" "$EXAMPLES" "$IOS" "$SIMULATOR_OPTION" "$WATCHOS" "$TVOS" "$VISIONOS" "$ANDROID" "$WINDOWS" "$PERFORMANCE" "$FLY" "$DATABASE" "$CI" "$TRUNK" "$SWIFTPM" "$BLANK" "$MODIFIED" <<'PY'
+    python3 - "$DEST/.template.json" "$COMMIT" "$NAME" "$TYPE" "$BENCHMARKS" "$MUTATION" "$FUZZ" "$DIFFERENTIAL" "$COMPILATION" "$ARCHITECTURE" "$WASM" "$EXPLORE" "$VIEWS" "$EXAMPLES" "$IOS" "$SIMULATOR_OPTION" "$WATCHOS" "$TVOS" "$VISIONOS" "$ANDROID" "$WINDOWS" "$PERFORMANCE" "$FLY" "$DATABASE" "$CI" "$TRUNK" "$SWIFTPM" "$BLANK" "$MODIFIED" <<'PY'
 import json, sys
 
-path, commit, name, kind, benchmarks, mutation, fuzz, differential, compilation, wasm, explore, views, examples, ios, simulator, watchos, tvos, visionos, android, windows, performance, fly, database, ci, trunk, swiftpm, blank, modified = sys.argv[1:]
+path, commit, name, kind, benchmarks, mutation, fuzz, differential, compilation, architecture, wasm, explore, views, examples, ios, simulator, watchos, tvos, visionos, android, windows, performance, fly, database, ci, trunk, swiftpm, blank, modified = sys.argv[1:]
 stamp = {"commit": commit, "name": name, "type": kind, "benchmarks": benchmarks == "true",
          "mutation": mutation == "true", "fuzz": fuzz == "true",
-         "differential": differential == "true", "compilation": compilation == "true", "wasm": wasm == "true",
+         "differential": differential == "true", "compilation": compilation == "true", "architecture": architecture == "true", "wasm": wasm == "true",
          "explore": explore == "true", "views": views == "true", "examples": examples == "true", "ios": ios == "true", "simulator": simulator == "true", "watchos": watchos == "true", "tvos": tvos == "true", "visionos": visionos == "true", "android": android == "true", "windows": windows == "true", "performance": performance == "true", "fly": fly == "true", "database": database == "true",
          "ci": ci == "true", "trunk": trunk == "true"}
 # Missing means on; the blank type, with no Swift, has neither.

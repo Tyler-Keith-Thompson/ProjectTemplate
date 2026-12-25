@@ -681,7 +681,7 @@ class TemplateCommandTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("template_under_test", self.template / "template.py")
         template = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(template)
-        everywhere = ["benchmarks", "mutation", "fuzz", "differential"]
+        everywhere = ["benchmarks", "mutation", "fuzz", "differential", "architecture"]
         every_option = {
             "library": everywhere + ["wasm", "explore", "views", "examples", "ios", "simulator", "performance", "trunk", "windows"],
             "server": everywhere + ["ios", "simulator", "performance", "fly", "database", "trunk"],
@@ -1315,7 +1315,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(load_gate.stdout, "")
 
     def test_blank_takes_no_option(self):
-        for option in ["--benchmarks", "--mutation", "--fuzz", "--differential", "--compilation", "--ci", "--trunk",
+        for option in ["--benchmarks", "--mutation", "--fuzz", "--differential", "--compilation", "--architecture", "--ci", "--trunk",
                        "--performance", "--ios"]:
             destination = self.scratch / f"blank-refused{option}"
 
@@ -3082,18 +3082,29 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, table)
             self.assertIn(expected_message, result.stderr)
 
-    def test_a_source_reading_test_gets_the_manifest_and_every_targets_swift_files_in_its_runfiles(self):
+    def test_a_source_reading_test_gets_the_manifest_and_every_targets_and_tests_swift_files_in_its_runfiles(self):
         directory = self.render(self.scratch / "source-reading", "--library")
         modules = directory / "scripts" / "modules.py"
         original = modules.read_text()
         (directory / "Sources" / "Greeter").mkdir()
         (directory / "Sources" / "Greeter" / "main.swift").write_text("import Greetings\n")
         expected = ('    data = [\n        "//Sources/Greeter",\n        "//:Package.swift",\n        "//Sources/Greetings:srcs",\n'
-                    f'        "//Sources/Greeter:srcs",\n        "//Sources/{NAME}:srcs",\n    ],\n'
+                    f'        "//Sources/Greeter:srcs",\n        "//Sources/{NAME}:srcs",\n        "//Tests/GreetingsTests:srcs",\n'
+                    f'        "//Tests/{NAME}Tests:srcs",\n        "//Tests/{NAME}TestSupport:srcs",\n    ],\n'
                     '    env = {\n        "Greeter": "$(rootpath //Sources/Greeter)",\n    },\n')
         # The Swift files and the DocC pages, in a catalog's folders too.
         filegroup = ('filegroup(\n    name = "srcs",\n    srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]) + '
                      'glob(["*.docc/**/*.md"], allow_empty = True),\n')
+        # Performance/ has no BUILD.bazel of its own, so the glob reaches it; no target of the tables is
+        # in Tests/CompileFailures, whose fixtures break on purpose.
+        tests_filegroup = ('filegroup(\n    name = "srcs",\n    srcs = glob(["**/*.swift"]),\n'
+                           '    visibility = ["//Tests:__subpackages__"],\n)\n')
+        performance = directory / "Tests" / "GreetingsTests" / "Performance"
+        performance.mkdir()
+        (performance / "GreetingSpeedTests.swift").write_text("import Testing\n")
+        (directory / "Tests" / "CompileFailures").mkdir()
+        (directory / "Tests" / "CompileFailures" / "Broken.swift").write_text("let broken: Int = \"\"\n")
+        original = original.replace("PERFORMANCE_TESTS = [\n]", 'PERFORMANCE_TESTS = [\n    "GreetingsTests",\n]', 1)
 
         modules.write_text(original
                            .replace("EXECUTABLES = [\n", 'EXECUTABLES = [\n    ("Greeter", "Greets.", ["Greetings"]),\n', 1)
@@ -3105,7 +3116,13 @@ class TemplateCommandTests(unittest.TestCase):
         build = (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
         self.assertIn(expected, build.split("swift_test(\n")[1].split("\n)\n")[0])
         self.assertNotIn(":srcs", build.split("swift_library(\n")[1].split("\n)\n")[0])
+        # The Performance/ tests don't get the sources, and no other target does.
+        self.assertEqual(build.count('"//:Package.swift"'), 1)
         self.assertNotIn(":srcs", (directory / "Tests" / f"{NAME}Tests" / "BUILD.bazel").read_text())
+        self.assertNotIn("CompileFailures", build)
+        self.assertFalse((performance / "BUILD.bazel").exists())
+        for test in ("GreetingsTests", f"{NAME}Tests", f"{NAME}TestSupport"):
+            self.assertEqual((directory / "Tests" / test / "BUILD.bazel").read_text().count(tests_filegroup), 1, test)
         for source in ("Greetings", "Greeter", NAME):
             self.assertIn(filegroup, (directory / "Sources" / source / "BUILD.bazel").read_text(), source)
         self.assertIn('exports_files(["Package.swift"])', (directory / "BUILD.bazel").read_text())
@@ -3113,6 +3130,18 @@ class TemplateCommandTests(unittest.TestCase):
         modules.write_text(original)
         self.assertEqual(run(sys.executable, "scripts/modules.py", cwd=directory).returncode, 0)
         self.assertNotIn("filegroup(", (directory / "Sources" / "Greetings" / "BUILD.bazel").read_text())
+        self.assertNotIn("filegroup(", (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text())
+
+    def test_a_source_reading_test_gets_the_simulator_only_test_targets_swift_files_too(self):
+        directory = self.render(self.scratch / "source-reading-app", "--app")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text().replace("SOURCE_READING_TESTS = []", 'SOURCE_READING_TESTS = ["GreetingsTests"]', 1))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"//Tests/GreetingFeatureTests:srcs"', (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text())
+        self.assertIn('filegroup(\n    name = "srcs",\n', (directory / "Tests" / "GreetingFeatureTests" / "BUILD.bazel").read_text())
 
     def test_a_source_reading_test_leaves_a_compiler_plugins_filegroup_to_its_swift_files(self):
         directory = self.render(self.scratch / "source-reading-plugin", "--library")
@@ -3132,7 +3161,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertNotIn(".md", build)
         self.assertIn('"//Sources/DemoMacros:srcs"', (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text())
 
-    def test_a_source_reading_test_takes_no_manifest_in_a_project_without_swiftpm(self):
+    def test_a_source_reading_test_takes_module_bazel_as_the_roots_marker_in_a_project_without_swiftpm(self):
         directory = self.render(self.scratch / "source-reading-no-swiftpm", "--mcp", "--no-swiftpm")
         modules = directory / "scripts" / "modules.py"
         modules.write_text(modules.read_text().replace("SOURCE_READING_TESTS = []", 'SOURCE_READING_TESTS = ["ToolsTests"]', 1))
@@ -3141,9 +3170,13 @@ class TemplateCommandTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         build = (directory / "Tests" / "ToolsTests" / "BUILD.bazel").read_text()
-        self.assertIn('"//Sources/Tools:srcs"', build)
-        self.assertNotIn("Package.swift", build.split("swift_test(\n")[1].split("\n)\n")[0])
-        self.assertNotIn("exports_files", (directory / "BUILD.bazel").read_text())
+        test = build.split("swift_test(\n")[1].split("\n)\n")[0]
+        self.assertIn('    data = [\n        "//:MODULE.bazel",\n        "//Sources/Greetings:srcs",\n', test)
+        self.assertIn('"//Sources/Tools:srcs"', test)
+        self.assertNotIn("Package.swift", test)
+        root = (directory / "BUILD.bazel").read_text()
+        self.assertIn('exports_files(["MODULE.bazel"])', root)
+        self.assertNotIn("Package.swift", root.split("exports_files(")[-1])
 
     def test_check_refuses_source_reading_tests_for_an_unknown_a_repeated_or_a_simulator_only_target(self):
         directory = self.render(self.scratch / "source-reading-refusals", "--library", "--ios")
@@ -4230,6 +4263,17 @@ class TemplateCommandTests(unittest.TestCase):
                 self.assertIn(line, manifest, table)
                 self.assertIn('.package(url: "https://github.com/Tyler-Keith-Thompson/SwiftPRNG", .upToNextMinor(from: "0.0.1")),\n', manifest)
 
+    def test_check_refuses_a_package_listed_twice(self):
+        directory = self.render(self.scratch / "package-repeated", "--library", "--architecture")
+        modules = directory / "scripts" / "modules.py"
+        row = '    ("standardbylaws", "https://github.com/Tyler-Keith-Thompson/StandardByLaws", "minor:0.0.8"),\n'
+        modules.write_text(modules.read_text().replace("PACKAGES = [\n", "PACKAGES = [\n" + row, 1))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PACKAGES lists standardbylaws more than once", result.stderr)
+
     def test_check_refuses_package_traits_of_an_unknown_package_not_in_a_list_or_repeated(self):
         directory = self.render(self.scratch / "package-traits-refusals", "--library")
         modules = directory / "scripts" / "modules.py"
@@ -4584,6 +4628,145 @@ class TemplateCommandTests(unittest.TestCase):
         for path in sorted(wanted):
             self.assertEqual(actual[path], wanted[path], path)
         self.assertTrue(json.loads((project / ".template.json").read_text())["compilation"])
+
+    def test_architecture_renders_the_bylaws_over_the_sources_and_tests_of_every_type(self):
+        for kind in ["library", "server", "embedded", "mcp", "app"]:
+            with self.subTest(kind):
+                directory = self.render(self.scratch / f"architecture-{kind}", f"--{kind}", "--architecture")
+
+                build = (directory / "Tests" / "ArchitectureTests" / "BUILD.bazel").read_text()
+                manifest = (directory / "Package.swift").read_text()
+                module = (directory / "MODULE.bazel").read_text()
+                tests = (directory / "Tests" / "ArchitectureTests" / "ArchitectureTests.swift").read_text()
+
+                self.assertIn('        "@swiftpkg_standardbylaws//:StandardByLaws",\n', build)
+                self.assertIn('    data = [\n        "//:Package.swift",\n        "//Sources/Greetings:srcs",\n', build)
+                # Every module, executable and test target, its own directory included.
+                staged = set(re.findall(r'"//((?:Sources|Tests)/\w+):srcs"', build))
+                holding_swift = {path.parent.relative_to(directory).as_posix()
+                                 for root in ["Sources", "Tests"] for path in directory.glob(f"{root}/*/BUILD.bazel")}
+                self.assertEqual(staged, holding_swift)
+                requirement = '.package(url: "https://github.com/Tyler-Keith-Thompson/StandardByLaws", .upToNextMinor(from: "0.0.9")),\n'
+                self.assertIn(requirement, manifest)
+                self.assertIn(requirement, (directory / "swift" / "Package.swift").read_text())
+                self.assertIn('.testTarget(name: "ArchitectureTests", dependencies: [.product(name: "StandardByLaws", '
+                              'package: "standardbylaws")', manifest)
+                self.assertIn('    "swiftpkg_standardbylaws",\n', module)
+                # The files the tests expect to find are in this type's render.
+                expected_files = re.findall(r'"/((?:Sources|Tests)/[^"]+)"', tests)
+                self.assertEqual(len(expected_files), 4)
+                for path in expected_files + ["docs/agents/architecture-tests.md"]:
+                    self.assertTrue((directory / path).is_file(), path)
+                self.assertIn("docs/agents/architecture-tests.md", (directory / "AGENTS.md").read_text())
+                # Only the app uses DependencyInjection.
+                injection = [build, manifest, tests, (directory / "scripts" / "modules.py").read_text()]
+                self.assertEqual(["DependencyInjectionBylaws" in text for text in injection], [kind == "app"] * 4)
+                self.assertEqual("[Bylaw].dependencyInjection" in tests, kind == "app")
+                self.assertEqual(tests.count('@Test("The sources follow the bylaws"'), 1)
+
+    def test_architecture_lowers_the_apps_concurrency_extras_minimum_to_what_swift_bylaws_pins(self):
+        requirement = '.package(url: "https://github.com/pointfreeco/swift-concurrency-extras", from: "{}"),\n'
+
+        without = self.render(self.scratch / "architecture-extras-off", "--app")
+        with_option = self.render(self.scratch / "architecture-extras-on", "--app", "--architecture")
+
+        for directory, expected in [(without, "1.4.3"), (with_option, "1.4.1")]:
+            manifest = (directory / "swift" / "Package.swift").read_text()
+            self.assertEqual(re.findall(r'.*swift-concurrency-extras.*', manifest), [f"        {requirement.format(expected)}".rstrip()])
+
+    def test_architecture_works_without_swiftpm_from_module_bazel(self):
+        for kind in ["app", "mcp"]:
+            with self.subTest(kind):
+                directory = self.render(self.scratch / f"architecture-no-swiftpm-{kind}", f"--{kind}", "--no-swiftpm",
+                                        "--architecture")
+
+                build = (directory / "Tests" / "ArchitectureTests" / "BUILD.bazel").read_text()
+                guide = (directory / "docs" / "agents" / "architecture-tests.md").read_text()
+
+                self.assertIn('    data = [\n        "//:MODULE.bazel",\n        "//Sources/Greetings:srcs",\n', build)
+                self.assertIn('exports_files(["MODULE.bazel"])', (directory / "BUILD.bazel").read_text())
+                self.assertFalse((directory / "Package.swift").exists())
+                for word in ["Package.swift", "spm-test", "mode: .record"]:
+                    self.assertNotIn(word, guide)
+
+    def test_a_render_without_architecture_names_none_of_it(self):
+        for label, flags in [("library", ["--library", "--wasm", "--windows", "--compilation"]), ("server", ["--server"]),
+                             ("embedded", ["--embedded"]), ("mcp", ["--mcp"]), ("mcp-no-swiftpm", ["--mcp", "--no-swiftpm"]),
+                             ("app", ["--app"])]:
+            directory = self.render(self.scratch / f"no-architecture-{label}", *flags)
+
+            rendered = tree(directory)
+
+            # The firmware has files for the chip's architecture, so the word alone proves nothing.
+            self.assertFalse([path for path in rendered if re.search("architecture-?tests", path.lower())], label)
+            for path, text in rendered.items():
+                for word in [b"bylaw", b"architecturetests", b"architecture-tests", b"architecture:line",
+                             b"architecture:begin", b"architecture:end"]:
+                    self.assertNotIn(word, text.lower(), f"{label}: {path}")
+
+    def test_architecture_and_compilation_tests_stay_out_of_the_wasi_and_windows_builds_in_every_combination(self):
+        cases = {(): "[]",
+                 ("--compilation",): '["GreetingsCompilationTests"]',
+                 ("--architecture",): '["ArchitectureTests"]',
+                 ("--compilation", "--architecture"): '["GreetingsCompilationTests", "ArchitectureTests"]'}
+        for flags, expected in cases.items():
+            with self.subTest(flags):
+                directory = self.render(self.scratch / f"architecture-platforms{''.join(flags)}", "--library", "--wasm",
+                                        "--windows", *flags)
+
+                modules = (directory / "scripts" / "modules.py").read_text()
+                manifest = (directory / "Package.swift").read_text()
+
+                self.assertEqual(re.findall(r"^NON_(?:WASI|WINDOWS)_TARGETS = .*$", modules, re.M),
+                                 [f"NON_WASI_TARGETS = {expected}", f"NON_WINDOWS_TARGETS = {expected}"])
+                self.assertEqual("let nonWASITargets: Set<String> = wasiTests == nil ? [] : " + expected in manifest, bool(flags))
+                self.assertEqual("let nonWindowsTargets: Set<String> = " + expected in manifest, bool(flags))
+
+    def test_add_architecture_gives_a_fresh_render_with_it_plus_the_project_edits_and_remove_takes_it_away(self):
+        project = self.project("add-architecture", {}, "--library")
+        self.own_edits(project)
+        before = tree(project)
+        expected = self.render(self.scratch / "expected-architecture", "--library", "--architecture")
+        agents = expected / "AGENTS.md"
+        agents.write_text(agents.read_text().replace(PLACEHOLDER, DESCRIPTION))
+        (expected / "Sources" / "Greetings" / "Farewell.swift").write_text("public let farewell = \"Goodbye\"\n")
+
+        added = self.template_py("add", str(project), "--architecture")
+        with_option = tree(project)
+        stamped = json.loads((project / ".template.json").read_text())["architecture"]
+        git("add", "-A", cwd=project)
+        git("commit", "-q", "-m", "architecture", cwd=project)
+        removed = self.template_py("remove", str(project), "--architecture")
+
+        self.assertEqual(added.returncode, 0, added.stdout + added.stderr)
+        self.assertEqual(with_option, tree(expected))
+        self.assertIs(stamped, True)
+        self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
+        self.assertEqual(tree(project), before)
+        self.assertIs(json.loads((project / ".template.json").read_text())["architecture"], False)
+
+    def test_bootstrap_and_stamp_record_architecture(self):
+        stand_ins = self.scratch / "stand-ins"
+        stand_ins.mkdir(exist_ok=True)
+        just = stand_ins / "just"
+        just.write_text("#!/bin/sh\nexit 0\n")
+        just.chmod(0o755)
+        destination = self.scratch / "bootstrap-architecture"
+        environment = dict(os.environ, PATH=f"{stand_ins}{os.pathsep}{os.environ['PATH']}")
+
+        result = subprocess.run(["bash", str(self.template / "bootstrap.sh"), "--mcp", "--no-swiftpm", "--architecture",
+                                 "--yes", NAME, str(destination)], cwd=self.scratch, capture_output=True, text=True,
+                                env=environment)
+        bootstrapped = json.loads((destination / ".template.json").read_text())
+        (destination / ".template.json").unlink()
+        restamped = self.template_py("stamp", str(destination), "--type", "mcp", "--no-swiftpm", "--architecture",
+                                     "--name", NAME)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(restamped.returncode, 0, restamped.stdout + restamped.stderr)
+        self.assertIs(bootstrapped["architecture"], True)
+        self.assertIs(bootstrapped["compilation"], False)
+        self.assertEqual(json.loads((destination / ".template.json").read_text()), bootstrapped)
 
     def test_a_compile_failure_test_finds_a_generated_module_maps_headers_relative_to_the_execution_root(self):
         directory = self.render(self.scratch / "compile-failure-clang", "--library")

@@ -22,13 +22,13 @@
       renders the throwing error convention, and how to keep trap and `checked:` spellings.
 
   ./template.py stamp PROJECT [--type library|server|embedded|mcp|app|blank] [--benchmarks] [--mutation] [--fuzz]
-                              [--differential] [--compilation] [--wasm] [--explore] [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance]
+                              [--differential] [--compilation] [--architecture] [--wasm] [--explore] [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance]
                               [--fly] [--database] [--no-ci]
                               [--trunk] [--no-swiftpm] [--name NAME] [--commit REVISION]
       Record that PROJECT matches the template at REVISION (default HEAD) with these options, for a
       project made before bootstrap.sh wrote stamps. Later updates merge only what changed after it.
 
-  ./template.py add PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--compilation] [--wasm] [--explore]
+  ./template.py add PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--compilation] [--architecture] [--wasm] [--explore]
                             [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance] [--fly] [--database] [--ci] [--trunk]
                             [--swiftpm]
       Turn options on in a project made without them. The template is rendered at the stamped commit
@@ -41,7 +41,7 @@
       --no-swiftpm its root Package.swift, //:package_swift_test and SwiftPM recipes back. Nothing
       is committed; PROJECT must have no uncommitted changes.
 
-  ./template.py remove PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--compilation] [--wasm] [--explore]
+  ./template.py remove PROJECT [--benchmarks] [--mutation] [--fuzz] [--differential] [--compilation] [--architecture] [--wasm] [--explore]
                                [--views] [--examples] [--ios] [--simulator] [--watchos] [--tvos] [--visionos] [--android] [--windows] [--performance] [--fly] [--database] [--ci]
                                [--trunk] [--swiftpm]
       Turn options off, the mirror of `add`. The template is rendered at the stamped commit with the
@@ -108,7 +108,7 @@ def write_stamp(project, stamp):
     (project / STAMP).write_text(json.dumps(stamp, indent=2) + "\n")
 
 
-FEATURES = ("benchmarks", "mutation", "fuzz", "differential", "compilation", "wasm", "explore", "views", "examples", "ios", "simulator", "watchos", "tvos", "visionos", "android", "windows", "performance", "fly", "database", "ci", "trunk", "swiftpm")
+FEATURES = ("benchmarks", "mutation", "fuzz", "differential", "compilation", "architecture", "wasm", "explore", "views", "examples", "ios", "simulator", "watchos", "tvos", "visionos", "android", "windows", "performance", "fly", "database", "ci", "trunk", "swiftpm")
 # Options on unless the stamp says otherwise: a stamp from before the option had it.
 ON_BY_DEFAULT = ("ci", "swiftpm")
 
@@ -150,6 +150,8 @@ SIGNATURES = {
     "fuzz": "Fuzz/Package.swift",
     "differential": "Differential/Package.swift",
     "compilation": "tools/compilation_testing.bzl",
+    # Its how-to: a project may well have written a Tests/ArchitectureTests of its own.
+    "architecture": "docs/agents/architecture-tests.md",
     "wasm": "scripts/wasi_test.py",
     "explore": "Explore/build.sh",
     # The app type renders the same lint, but views applies only to libraries.
@@ -683,7 +685,7 @@ TYPES = (*SWIFT_TYPES, "blank")
 
 # Options that apply to some types only: the types each applies to.
 TYPE_ONLY = {"benchmarks": SWIFT_TYPES, "mutation": SWIFT_TYPES, "fuzz": SWIFT_TYPES, "differential": SWIFT_TYPES,
-             "compilation": SWIFT_TYPES,
+             "compilation": SWIFT_TYPES, "architecture": SWIFT_TYPES,
              "wasm": ("library", "embedded"), "explore": ("library",), "views": ("library",), "examples": ("library",), "ios": ("library", "server"), "simulator": ("library", "server"),
              "watchos": ("library", "app"), "tvos": ("library",), "visionos": ("library",), "android": ("library",), "windows": ("library",),
              # Firmware, MCP servers and apps throw rather than trap.
@@ -886,6 +888,7 @@ def stamp_command(arguments):
         "fuzz": arguments.fuzz,
         "differential": arguments.differential,
         "compilation": arguments.compilation,
+        "architecture": arguments.architecture,
         "wasm": arguments.wasm,
         "explore": arguments.explore,
         "views": arguments.views,

@@ -74,6 +74,7 @@ Differential/                    The library side of `just diff`; scripts/differ
 Tests/GreetingsCompilationTests/ Compile-time tests: snippets the compiler accepts or rejects, diagnostics pinned inline <!-- compilation:line -->
 Tests/GreetingsIOSCompilationTests/ The same for the iOS simulator, Bazel and macOS alone (IOS_COMPILATION_TESTS) <!-- compilation:line -->
 tools/compilation_testing.bzl    Lays out the modules those snippets import beside the Bazel test binary <!-- compilation:line -->
+Tests/ArchitectureTests/         Architecture tests: StandardByLaws' rules over Sources/ and Tests/ <!-- architecture:line -->
 Explore/                         The browser explorer: pages running the library as WebAssembly (`just explore`) <!-- explore:line -->
 Examples/                        The example apps, a SwiftPM package of their own; Apps/ExampleApp the Apple apps Bazel builds <!-- examples:line -->
 Android/                         The Android app: a Gradle and Kotlin shell; Swift/ the library's JNI side, a SwiftPM package <!-- android:line -->
@@ -156,6 +157,7 @@ Before a change to the graph, read its how-to in `docs/agents/`:
 - `macros.md`: macros and their compiler plugins, which a compile-failure fixture loads from its deps.
 - `plugins.md`: SwiftPM command plugins. <!-- swiftpm:line -->
 - `compilation-tests.md`: compile-time tests, snippets checked against the compiler's diagnostics. <!-- compilation:line -->
+- `architecture-tests.md`: architecture tests, and how to leave a rule out or add a group. <!-- architecture:line -->
 - `swift-version.md`: raising the Swift floor.
 <!-- !blank:end -->
 
@@ -619,6 +621,7 @@ Watch for these:
 | A fuzzed module | `just fuzz-regress` <!-- fuzz:line --> |
 | A module in `DIFFERENTIAL_DEPENDENCIES` | `just diff --module <Module>` <!-- differential:line --> |
 | Public API a compile-time test's snippets use, or the Swift version | `just spm-test`, then `just test`; re-record a changed diagnostic and review it (`docs/agents/compilation-tests.md`) <!-- compilation:line --> |
+| Any Swift file under `Sources/` or `Tests/`, or StandardByLaws' version | `bazel test //Tests/ArchitectureTests` <!-- architecture:line --> |
 | A module in `FIRMWARE_MODULES`, or `Firmware/` | `just firmware` (needs ESP-IDF; say so when it isn't installed) <!-- embedded:line --> |
 | `Sources/ProjectNameMCP`, or anything that writes to standard output | `just install`, then `claude mcp list` shows it connected <!-- mcp:line --> |
 | A view, or anything a view draws with | `just test` (lint, view and snapshot tests); `just record-snapshots` if it should look different, then review the images <!-- app:line --> |
@@ -836,6 +839,17 @@ library with none of that can skip this section.
 - Randomized tests are seeded so a failure reproduces from its seed alone: a SwiftPRNG generator
   drawn through its platform-stable `uniform(in:)`, `integer(in:)` and `bernoulli(_:)`, never the
   standard library's `random(in:using:)`, whose answers may change between Swift releases.
+<!-- architecture:begin -->
+- **Architecture tests.** `Tests/ArchitectureTests` checks the sources and tests against the rules in
+  this file that StandardByLaws can check, called bylaws: injected clocks and dependencies, hidden
+  implementations, state in one value, labelled flags, modules named for what they hold, Swift
+  Testing, no real sleeps.
+  For DependencyInjection it also checks that factories return protocols and that types hold <!-- app:line -->
+  dependencies with an injection macro. <!-- app:line -->
+  When a bylaw fails, fix the code. Where it doesn't fit, accept that violation in a baseline, report
+  the bylaw as a warning (`.advisory(.labelledFlags)`) or leave it out (`.without(.labelledFlags)`),
+  with a comment saying why (`docs/agents/architecture-tests.md`).
+<!-- architecture:end -->
 <!-- !blank:end -->
 
 ### Docs (*default*)

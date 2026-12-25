@@ -74,7 +74,13 @@ PACKAGES = [
     #| # Clocks a test advances by hand (`TestClock`); pinned, as later releases resolve differently.
     #| ("swift-clocks", "https://github.com/pointfreeco/swift-clocks", "exact:1.1.0"),
     #| # The simulator tests only: main-actor work on one serial executor.
+    # !architecture:begin
     #| ("swift-concurrency-extras", "https://github.com/pointfreeco/swift-concurrency-extras", "1.4.3"),
+    # !architecture:end
+    # architecture:begin
+    #| # StandardByLaws' swift-bylaws 0.7.0 pins exactly 1.4.1, so a higher minimum resolves to nothing.
+    #| ("swift-concurrency-extras", "https://github.com/pointfreeco/swift-concurrency-extras", "1.4.1"),
+    # architecture:end
     #| # The debug drawer the app opens in debug builds; release builds get its no-op stand-ins.
     #| # Patch releases only: its 0.x minor releases change the install API.
     #| ("debugdrawer", "https://github.com/Tyler-Keith-Thompson/DebugDrawer", "minor:0.1.3"),
@@ -84,6 +90,11 @@ PACKAGES = [
     #| # (COMPILATION_TESTING below). Patch releases only: its 0.x minor releases may change the API.
     #| ("swift-compilation-testing", "https://github.com/pointfreeco/swift-compilation-testing", "minor:0.1.0"),
     # compilation:end
+    # architecture:begin
+    #| # Tests only: the rules Tests/ArchitectureTests checks the sources and tests against
+    #| # (docs/agents/architecture-tests.md). Patch releases only, and one may add a rule.
+    #| ("standardbylaws", "https://github.com/Tyler-Keith-Thompson/StandardByLaws", "minor:0.0.9"),
+    # architecture:end
     # swiftui:begin
     #| # View tests only: view inspection, snapshots, and the issue reporting snapshot failures go
     #| # through (IssueReportingTestSupport routes it to Swift Testing).
@@ -128,8 +139,14 @@ NON_WASI_PACKAGES = []
 # performance tests, the umbrella doesn't import them on WASI, and scripts/wasi_test.py runs none of
 # their tests. Anything that depends on one must be listed too. Bazel never builds for WASI, so this
 # changes no BUILD.bazel.
+# !architecture:begin
 NON_WASI_TARGETS = []  # !compilation:line
 #| NON_WASI_TARGETS = ["GreetingsCompilationTests"]  # compilation:line
+# !architecture:end
+# architecture:begin
+#| NON_WASI_TARGETS = ["ArchitectureTests"]  # !compilation:line
+#| NON_WASI_TARGETS = ["GreetingsCompilationTests", "ArchitectureTests"]  # compilation:line
+# architecture:end
 
 # wasm:end
 # windows:begin
@@ -145,8 +162,14 @@ NON_WINDOWS_PACKAGES = []
 # Modules, executables and test targets Windows doesn't build, by name: on Windows, Package.swift
 # leaves them out with their products and performance tests, and the umbrella doesn't import them.
 # Anything that depends on one must be listed too.
+# !architecture:begin
 NON_WINDOWS_TARGETS = []  # !compilation:line
 #| NON_WINDOWS_TARGETS = ["GreetingsCompilationTests"]  # compilation:line
+# !architecture:end
+# architecture:begin
+#| NON_WINDOWS_TARGETS = ["ArchitectureTests"]  # !compilation:line
+#| NON_WINDOWS_TARGETS = ["GreetingsCompilationTests", "ArchitectureTests"]  # compilation:line
+# architecture:end
 
 # windows:end
 # android:begin
@@ -375,8 +398,8 @@ NON_UMBRELLA_MODULES = []
 # Not `testonly`: their docs and anything shipped that depends on them would have to be as well.
 # A module that depends on one is one too, and the umbrella leaves them out (NON_UMBRELLA_MODULES),
 # so `import ProjectName` never needs Testing. The exception is a package adopters import from test
-# targets alone (bylaws, assertions): list the project's own name here too, and its generated
-# umbrella, which then needs Testing itself, imports the others.
+# targets alone (assertions, architecture rules): list the project's own name here too, and its
+# generated umbrella, which then needs Testing itself, imports the others.
 TESTING_MODULES = []
 
 # Resources, by target name: a module from MODULES, a test target from TEST_TARGETS, or the
@@ -470,6 +493,10 @@ TEST_TARGETS = [
     #| ("GreetingsCompilationTests", ["Greetings", "swift-compilation-testing/CompilationTesting"]),
     #| ("GreetingsIOSCompilationTests", ["Greetings", "swift-compilation-testing/CompilationTesting"]),
     # compilation:end
+    # architecture:begin
+    #| ("ArchitectureTests", ["standardbylaws/StandardByLaws"]),  # !app:line
+    #| ("ArchitectureTests", ["standardbylaws/StandardByLaws", "standardbylaws/DependencyInjectionBylaws"]),  # app:line
+    # architecture:end
     # views:begin
     #| ("GreetingsUITests", ["GreetingsUI", "Greetings", "viewinspector/ViewInspector", "swift-snapshot-testing/SnapshotTesting", "xctest-dynamic-overlay/IssueReportingTestSupport"]),
     # views:end
@@ -490,14 +517,17 @@ TEST_EXECUTABLES = {}
 
 # Test targets that read this repository's own Swift sources (an architecture or lint-style test) or
 # DocC pages (one that compares a page with what it documents), by name. Bazel runs a test from its
-# runfiles, not the checkout, so the target's swift_test gets every module's, compiler plugin's and
-# executable's Swift files there (`data`), and the Markdown pages of each module's and executable's
-# `.docc` catalog, at their paths from the root, and the test runs in that root. An edit to any of
-# them reruns it.
+# runfiles, not the checkout, so the target's swift_test gets there (`data`) the Swift files of every
+# module, compiler plugin, executable and test target (its own and Performance/ ones too) and of the
+# test-support module, and the Markdown pages of each module's and executable's `.docc` catalog, at
+# their paths from the root, and the test runs in that root. An edit to any of them reruns it.
+# Tests/CompileFailures is no test target, so its fixtures, which break on purpose, stay out.
 # Package.swift, which marks the root, comes with them.  # swiftpm:line
+#| # MODULE.bazel, which marks the root, comes with them.  # !swiftpm:line
 # SwiftPM runs tests against the checkout itself.  # swiftpm:line
 # Not for a target the simulator alone runs, and a target's Performance/ tests don't get them.
-SOURCE_READING_TESTS = []
+SOURCE_READING_TESTS = []  # !architecture:line
+#| SOURCE_READING_TESTS = ["ArchitectureTests"]  # architecture:line
 
 # wasm:begin
 # Executables just wasi-test runs under wasmtime after the test targets, by name from EXECUTABLES:
@@ -1028,6 +1058,9 @@ def check():
         assert ":" in version or not version.startswith("0."), (
             f"PACKAGES gives {name} {version!r}, a 0.x release whose minor releases may break its API: "
             f"write \"minor:{version}\" for its patch releases, or exact:/range: to say otherwise")
+    repeated = sorted({name for name in packages if packages.count(name) > 1})
+    assert not repeated, (f"PACKAGES lists {', '.join(repeated)} more than once (a template update can add a row beside "
+                          "the project's own): keep one")
     for name, traits in PACKAGE_TRAITS.items():
         assert name in packages, f"PACKAGE_TRAITS names unknown package {name}"
         assert isinstance(traits, list), f"PACKAGE_TRAITS gives {name} {traits!r}, not a list of traits"
@@ -2238,6 +2271,22 @@ def sources_bazel():
     )
 
 
+def test_sources_bazel():
+    """The `srcs` filegroup a test target's or the test-support module's BUILD.bazel ends with, every
+    Swift file under it for the tests that read them (SOURCE_READING_TESTS), or nothing when no test
+    does. Its Performance/ and Generated/ files are in the same package, so it holds them too."""
+    if not SOURCE_READING_TESTS:
+        return ""
+    return (
+        "\n# The Swift files, which tests read as data (SOURCE_READING_TESTS in scripts/modules.py).\n"
+        "filegroup(\n"
+        '    name = "srcs",\n'
+        '    srcs = glob(["**/*.swift"]),\n'
+        '    visibility = ["//Tests:__subpackages__"],\n'
+        ")\n"
+    )
+
+
 def runfiles_attrs(name):
     """The `data` and `env` lines that hand test target `name`'s swift_test what it reads or runs: the
     executables it starts (TEST_EXECUTABLES), each found through a variable of its name, and the
@@ -2258,7 +2307,9 @@ def runfiles_attrs(name):
     data_attr = f"    data = [{', '.join(data)}],\n" if data else ""
     if name in SOURCE_READING_TESTS:
         data += ['"//:Package.swift"']  # swiftpm:line
+        #| data += ['"//:MODULE.bazel"']  # !swiftpm:line
         data += [f'"//Sources/{source}:srcs"' for source in source_directories()]
+        data += [f'"//Tests/{test}:srcs"' for test in test_directories()]
         data_attr = "    data = [\n" + "".join(f"        {label},\n" for label in data) + "    ],\n"
     env = "".join(f'        "{e}": "$(rootpath //Sources/{e})",\n' for e in executables)
     return data_attr + (f"    env = {{\n{env}    }},\n" if executables else "")
@@ -2268,6 +2319,12 @@ def source_directories():
     """The directories under Sources/ that hold a target of these tables: modules, compiler plugins,
     executables and the generated umbrella."""
     return [m[0] for m in MODULES + MACROS] + [e[0] for e in EXECUTABLES] + ([PROJECT] if umbrella() else [])
+
+
+def test_directories():
+    """The directories under Tests/ that hold a target of these tables: test targets, the simulator's
+    included, and the test-support module."""
+    return [t[0] for t in TEST_TARGETS] + [TEST_SUPPORT]
 
 
 def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environment=None, platforms=()):
@@ -2798,7 +2855,7 @@ def main():
             write(os.path.join(d, f"{name}.swift"), f"// {name}: {description}\n")
     for name, deps in TEST_TARGETS:
         d = os.path.join(ROOT, "Tests", name)
-        write(os.path.join(d, "BUILD.bazel"), test_build_bazel(name, deps))
+        write(os.path.join(d, "BUILD.bazel"), test_build_bazel(name, deps) + test_sources_bazel())
         # SwiftPM rejects a target with no sources, and one left out of PERFORMANCE_TESTS would be
         # compiled into the module's own target, which release skips.
         performance = os.path.join(d, "Performance")
@@ -2810,7 +2867,7 @@ def main():
         write(os.path.join(d, "BUILD.bazel"), executable_build_bazel(name, description, deps) + sources_bazel())
     for name, _, description, deps in MACROS:
         write(os.path.join(ROOT, "Sources", name, "BUILD.bazel"), macro_build_bazel(name, description, deps))
-    write(os.path.join(ROOT, "Tests", TEST_SUPPORT, "BUILD.bazel"), test_support_build_bazel())
+    write(os.path.join(ROOT, "Tests", TEST_SUPPORT, "BUILD.bazel"), test_support_build_bazel() + test_sources_bazel())
     write(os.path.join(ROOT, "tools", "executables.bzl"), executables_bzl())
     write(os.path.join(ROOT, "tools", "examples.bzl"), examples_bzl())
     write(os.path.join(ROOT, "tools", "macros.bzl"), macros_bzl())
