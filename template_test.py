@@ -3116,6 +3116,16 @@ class TemplateCommandTests(unittest.TestCase):
         build = (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
         self.assertIn(expected, build.split("swift_test(\n")[1].split("\n)\n")[0])
         self.assertNotIn(":srcs", build.split("swift_library(\n")[1].split("\n)\n")[0])
+        # Xcode starts the bundle elsewhere, so it alone moves itself to the root.
+        self.assertIn('    deps = [":GreetingsTestsLibrary", "//tools:run_from_workspace"],',
+                      build.split("macos_unit_test(\n")[1].split("\n)\n")[0])
+        self.assertEqual(build.count("run_from_workspace"), 1)
+        other = (directory / "Tests" / f"{NAME}Tests" / "BUILD.bazel").read_text()
+        self.assertIn(f'    deps = [":{NAME}TestsLibrary"],\n', other.split("macos_unit_test(\n")[1])
+        self.assertNotIn("run_from_workspace", other)
+        self.assertIn('    name = "run_from_workspace",\n    srcs = ["run_from_workspace.c"],\n',
+                      (directory / "tools" / "BUILD.bazel").read_text())
+        self.assertTrue((directory / "tools" / "run_from_workspace.c").is_file())
         # The Performance/ tests don't get the sources, and no other target does.
         self.assertEqual(build.count('"//:Package.swift"'), 1)
         self.assertNotIn(":srcs", (directory / "Tests" / f"{NAME}Tests" / "BUILD.bazel").read_text())

@@ -525,6 +525,7 @@ TEST_EXECUTABLES = {}
 # Package.swift, which marks the root, comes with them.  # swiftpm:line
 #| # MODULE.bazel, which marks the root, comes with them.  # !swiftpm:line
 # SwiftPM runs tests against the checkout itself.  # swiftpm:line
+# Xcode does too: the target's bundle links tools/run_from_workspace.c, which moves it to the root.
 # Not for a target the simulator alone runs, and a target's Performance/ tests don't get them.
 SOURCE_READING_TESTS = []  # !architecture:line
 #| SOURCE_READING_TESTS = ["ArchitectureTests"]  # architecture:line
@@ -2333,6 +2334,8 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
     for each of `platforms` (apple_simulator_platforms), its unit test and the device build of it.
     `environment` names the TEST_ENVIRONMENT entry its runners inherit, `name` by default."""
     env_attr = env_inherit_attr(environment or name)
+    # `bazel test` runs in a copy of the root; Xcode has to be sent there (tools/run_from_workspace.c).
+    run_from_workspace = ', "//tools:run_from_workspace"' if name in SOURCE_READING_TESTS else ""
     tags_attr = f"    tags = {tags},\n".replace("'", '"') if tags else ""
     # A live test's runner alone carries LIVE_TEST_TAGS: its library still builds with `//...`.
     test_tags = tags + (LIVE_TEST_TAGS if name in LIVE_TESTS else [])
@@ -2404,7 +2407,7 @@ def test_targets_bazel(name, deps, size, srcs, tags, simulator=False, environmen
         '    tags = ["manual", "no-sandbox"],\n'
         "    # Visible so `//:xcodeproj` can name it as a top-level target.\n"
         '    visibility = ["//visibility:public"],\n'
-        f'    deps = [":{name}Library"],\n'
+        f'    deps = [":{name}Library"{run_from_workspace}],\n'
         ")\n"
     ) + (simulator_half_bazel(name, deps, srcs, tags, env_attr) if simulator else "") \
         + "".join(platform_half_bazel(name, deps, srcs, tags, env_attr, platform) for platform in platforms)

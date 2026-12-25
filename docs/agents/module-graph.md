@@ -175,6 +175,9 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   under Bazel and absolute, in the checkout, under SwiftPM. <!-- swiftpm:line -->
   `MODULE.bazel` is there too. Find the root by walking up to it from `#filePath`, which is relative <!-- !swiftpm:line -->
   to that root. <!-- !swiftpm:line -->
+  The generated Xcode project works the same way. Its schemes name the checkout in
+  `BUILD_WORKSPACE_DIRECTORY`, and `just modules` links `tools/run_from_workspace.c` into the target's
+  Xcode bundle, which moves to that directory before the tests start.
   The files in the runfiles are symbolic links, so an enumeration that keeps only regular files
   finds none: assert that the test read a file it knows. A target's `Performance/` tests don't get
   the sources.
