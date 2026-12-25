@@ -4596,7 +4596,7 @@ class TemplateCommandTests(unittest.TestCase):
             (bin_directory / name).write_text(stand_in)
             (bin_directory / name).chmod(0o755)
         environment = {**os.environ, "PATH": f"{bin_directory}:{os.environ['PATH']}", "TEST_TMPDIR": str(directory)}
-        text = script % ("", "", clang_files, arguments, "Fixture.swift", "", "Fixture.swift", "Fixture.swift", "",
+        text = script % ("", "", "", clang_files, arguments, "Fixture.swift", "", "Fixture.swift", "Fixture.swift", "",
                          0, 0, 0)
 
         actual = subprocess.run(["sh", "-c", text], cwd=runfiles, env=environment, capture_output=True, text=True)
@@ -4623,7 +4623,7 @@ class TemplateCommandTests(unittest.TestCase):
         def run_script(error_count):
             # The arguments _swift_compile_failure_test_impl formats it with, in its order.
             expected = ["error: first"]
-            text = script % ("", "", "", "-I 'Sources/X' '-default-isolation' 'MainActor'", "Fixture.swift", "".join(expected),
+            text = script % ("", "", "", "", "-I 'Sources/X' '-default-isolation' 'MainActor'", "Fixture.swift", "".join(expected),
                              "Fixture.swift", "Fixture.swift", "\n".join(expected), error_count, error_count, error_count)
             return subprocess.run(["sh", "-c", text], cwd=directory, env=environment, capture_output=True, text=True)
 
@@ -4669,7 +4669,7 @@ class TemplateCommandTests(unittest.TestCase):
 
         def run_script(minimum_os):
             # The arguments _swift_compile_failure_test_impl formats it with, in its order: a control.
-            text = script % (minimum_os, minimum_os, "", "-I 'Sources/X'", "Fixture.swift", "", "Fixture.swift", "Fixture.swift", "", 0, 0, 0)
+            text = script % (minimum_os, minimum_os, "", "", "-I 'Sources/X'", "Fixture.swift", "", "Fixture.swift", "Fixture.swift", "", 0, 0, 0)
             result = subprocess.run(["sh", "-c", text], cwd=directory, env=environment, capture_output=True, text=True)
             return result, recorded.read_text().splitlines()
 
@@ -4684,6 +4684,38 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn('Label("@build_bazel_apple_support//platforms:ios_sim_arm64")', rule)
         self.assertIn('"//command_line_option:ios_minimum_os": attr.ios_simulator_minimum_os,', rule)
         self.assertIn("ios_simulator_minimum_os", (directory / "docs" / "agents" / "macros.md").read_text())
+
+    def test_a_compile_failure_test_that_searches_the_developer_paths_finds_testing_and_its_macros_plugin(self):
+        directory = self.render(self.scratch / "compile-failure-testing", "--library")
+        rule = (directory / "tools" / "compile_failure_test.bzl").read_text()
+        script = re.search(r'_SCRIPT = """(.*?)"""', rule, re.S).group(1)
+        bin_directory = directory / "fake-bin"
+        bin_directory.mkdir()
+        recorded = directory / "arguments"
+        # Stands in for xcrun: names a platform and a toolchain with a space in their paths, and
+        # records the compiler's arguments.
+        (bin_directory / "xcrun").write_text(
+            '#!/bin/sh\ncase "$*" in\n'
+            '  *--show-sdk-platform-path) echo "/My Xcode/$2.platform" ;;\n'
+            '  *"--find swiftc") echo "/My Xcode/usr/bin/swiftc" ;;\n'
+            f'  *) printf "%s\\n" "$@" > "{recorded}" ;;\nesac\n')
+        (bin_directory / "xcrun").chmod(0o755)
+        environment = {**os.environ, "PATH": f"{bin_directory}:{os.environ['PATH']}", "TEST_TMPDIR": str(directory)}
+
+        def arguments(minimum_os, testing_sdk):
+            # The arguments _swift_compile_failure_test_impl formats it with, in its order: a control.
+            text = script % (minimum_os, minimum_os, testing_sdk, "", "-I 'Sources/X'", "Fixture.swift", "", "Fixture.swift", "Fixture.swift", "", 0, 0, 0)
+            result = subprocess.run(["sh", "-c", text], cwd=directory, env=environment, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return recorded.read_text().splitlines()
+
+        for minimum_os, sdk in (("", "macosx"), ("18.0", "iphonesimulator")):
+            expected = ["-F", f"/My Xcode/{sdk}.platform/Developer/Library/Frameworks", "-I", f"/My Xcode/{sdk}.platform/Developer/usr/lib",
+                        "-plugin-path", "/My Xcode/usr/lib/swift/host/plugins/testing", "-I", "Sources/X", "Fixture.swift"]
+            self.assertEqual(arguments(minimum_os, sdk)[-len(expected):], expected)
+            self.assertNotIn("-plugin-path", arguments(minimum_os, ""))
+        self.assertIn('testing_sdk = "iphonesimulator" if ctx.attr.ios_simulator_minimum_os else "macosx"', rule)
+        self.assertIn("always_include_developer_search_paths = True", (directory / "docs" / "agents" / "macros.md").read_text())
 
     def test_check_refuses_a_plugin_on_a_plugin_an_ios_or_testing_module_one_reaching_a_plugin_or_an_example(self):
         directory = self.render(self.scratch / "plugin-refusals", "--library", "--ios")
