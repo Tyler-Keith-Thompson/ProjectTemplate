@@ -3082,6 +3082,69 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, table)
             self.assertIn(expected_message, result.stderr)
 
+    def test_a_source_reading_test_gets_the_manifest_and_every_targets_swift_files_in_its_runfiles(self):
+        directory = self.render(self.scratch / "source-reading", "--library")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        (directory / "Sources" / "Greeter").mkdir()
+        (directory / "Sources" / "Greeter" / "main.swift").write_text("import Greetings\n")
+        expected = ('    data = [\n        "//Sources/Greeter",\n        "//:Package.swift",\n        "//Sources/Greetings:srcs",\n'
+                    f'        "//Sources/Greeter:srcs",\n        "//Sources/{NAME}:srcs",\n    ],\n'
+                    '    env = {\n        "Greeter": "$(rootpath //Sources/Greeter)",\n    },\n')
+        filegroup = 'filegroup(\n    name = "srcs",\n    srcs = glob(["**/*.swift"], exclude = ["*.docc/**"]),\n'
+
+        modules.write_text(original
+                           .replace("EXECUTABLES = [\n", 'EXECUTABLES = [\n    ("Greeter", "Greets.", ["Greetings"]),\n', 1)
+                           .replace("TEST_EXECUTABLES = {}", 'TEST_EXECUTABLES = {"GreetingsTests": ["Greeter"]}', 1)
+                           .replace("SOURCE_READING_TESTS = []", 'SOURCE_READING_TESTS = ["GreetingsTests"]', 1))
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = (directory / "Tests" / "GreetingsTests" / "BUILD.bazel").read_text()
+        self.assertIn(expected, build.split("swift_test(\n")[1].split("\n)\n")[0])
+        self.assertNotIn(":srcs", build.split("swift_library(\n")[1].split("\n)\n")[0])
+        self.assertNotIn(":srcs", (directory / "Tests" / f"{NAME}Tests" / "BUILD.bazel").read_text())
+        for source in ("Greetings", "Greeter", NAME):
+            self.assertIn(filegroup, (directory / "Sources" / source / "BUILD.bazel").read_text(), source)
+        self.assertIn('exports_files(["Package.swift"])', (directory / "BUILD.bazel").read_text())
+
+        modules.write_text(original)
+        self.assertEqual(run(sys.executable, "scripts/modules.py", cwd=directory).returncode, 0)
+        self.assertNotIn("filegroup(", (directory / "Sources" / "Greetings" / "BUILD.bazel").read_text())
+
+    def test_a_source_reading_test_takes_no_manifest_in_a_project_without_swiftpm(self):
+        directory = self.render(self.scratch / "source-reading-no-swiftpm", "--mcp", "--no-swiftpm")
+        modules = directory / "scripts" / "modules.py"
+        modules.write_text(modules.read_text().replace("SOURCE_READING_TESTS = []", 'SOURCE_READING_TESTS = ["ToolsTests"]', 1))
+
+        result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = (directory / "Tests" / "ToolsTests" / "BUILD.bazel").read_text()
+        self.assertIn('"//Sources/Tools:srcs"', build)
+        self.assertNotIn("Package.swift", build.split("swift_test(\n")[1].split("\n)\n")[0])
+        self.assertNotIn("exports_files", (directory / "BUILD.bazel").read_text())
+
+    def test_check_refuses_source_reading_tests_for_an_unknown_a_repeated_or_a_simulator_only_target(self):
+        directory = self.render(self.scratch / "source-reading-refusals", "--library", "--ios")
+        modules = directory / "scripts" / "modules.py"
+        original = (modules.read_text()
+                    .replace("IOS_MODULES = []", 'IOS_MODULES = ["Screens"]', 1)
+                    .replace("MODULES = [\n", 'MODULES = [\n    ("Screens", "App", "Screens.", ["Greetings"]),\n', 1)
+                    .replace("TEST_TARGETS = [\n", 'TEST_TARGETS = [\n    ("ScreensTests", ["Screens"]),\n', 1))
+        cases = [
+            ('["MissingTests"]', "SOURCE_READING_TESTS names unknown test target MissingTests"),
+            ('["GreetingsTests", "GreetingsTests"]', "SOURCE_READING_TESTS lists GreetingsTests more than once"),
+            ('["ScreensTests"]', "ScreensTests runs in the simulator alone, which can't read the repository's sources"),
+        ]
+        for table, expected_message in cases:
+            modules.write_text(original.replace("SOURCE_READING_TESTS = []", f"SOURCE_READING_TESTS = {table}", 1))
+
+            result = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+            self.assertNotEqual(result.returncode, 0, table)
+            self.assertIn(expected_message, result.stderr)
+
     def test_mutate_counts_a_bundles_executables_among_the_performance_runs_sources(self):
         directory = self.render(self.scratch / "mutate-test-executables", "--library", "--mutation")
         modules = directory / "scripts" / "modules.py"

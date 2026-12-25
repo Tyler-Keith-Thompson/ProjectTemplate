@@ -161,8 +161,10 @@ docc_site(
 # SwiftLint's configurations, which `just lint` reads (tools/lint.bzl). # swiftui:line
 #| exports_files([".swiftlint.yml", ".swiftlint-tests.yml"])  # swiftui:line
 
-# The root manifest, which each benchmark's measurement stages (Benchmarks/BUILD.bazel). # benchmarks:line
-exports_files(["Package.swift"])  # benchmarks:line
+# The root manifest, for the tests that read the repository's sources (SOURCE_READING_TESTS in # swiftpm:line
+# scripts/modules.py). # swiftpm:line
+# Each benchmark's measurement stages it too (Benchmarks/BUILD.bazel). # benchmarks:line
+exports_files(["Package.swift"])  # swiftpm:line
 # swiftpm:begin
 
 # Package.swift must name the same targets with the same dependencies as the Bazel graph, so a
