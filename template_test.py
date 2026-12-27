@@ -2140,6 +2140,16 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn('define_values = {"watch_signing_profile": "wildcard"},', watch)
         self.assertNotIn("visibility", iphone.split('name = "device_wildcard_profile",')[1])
 
+    def test_an_apps_phone_install_recipes_become_the_install_script_so_killing_just_ends_it(self):
+        directory = self.render(self.scratch / "app-phone-exec", "--app")
+
+        justfile = (directory / "justfile").read_text()
+
+        for recipe in ["phone-install udid", "phone-install-release udid"]:
+            body = justfile[justfile.index(recipe):].split("\n\n")[0]
+            last = body.splitlines()[-1]
+            self.assertEqual(last, '    exec bash {{PROJECT_ROOT}}/tools/iphone/install-iphone-app.sh "$ipa" "$udid"', recipe)
+
     def test_only_an_app_with_watchos_gets_the_watch_app(self):
         cases = [("watch-app-plain", ["--app"]), ("watch-app-library", ["--library", "--watchos"])]
         for label, flags in cases:

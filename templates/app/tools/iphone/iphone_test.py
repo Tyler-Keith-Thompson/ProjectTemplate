@@ -2,7 +2,7 @@
 
 A stand-in `xcrun` on PATH answers `devicectl list devices` with a device list the test writes, and
 every other devicectl call with the next line of a plan: `ok` succeeds, anything else is printed as
-devicectl's failure. Stand-in `xcodebuild` and `security` do the same for provisioning. No iPhone,
+devicectl's failure, after the seconds in `attempt-seconds` when a test writes one. Stand-in `xcodebuild` and `security` do the same for provisioning. No iPhone,
 Xcode or real devicectl is involved.
 """
 
@@ -32,6 +32,7 @@ if [[ "$1 $2 $3" == "devicectl list devices" ]]; then
     cp "{work}/devices.json" "$5"
     exit 0
 fi
+[[ -f "{work}/attempt-seconds" ]] && sleep "$(cat "{work}/attempt-seconds")"
 line=$(head -1 "{work}/plan")
 tail -n +2 "{work}/plan" >"{work}/plan.rest" && mv "{work}/plan.rest" "{work}/plan"
 [[ "$line" == ok ]] && exit 0
@@ -169,6 +170,53 @@ class InstallTests(unittest.TestCase):
 
         self.assertEqual(actual.returncode, 2)
         self.assertIn("stayed locked for 1 seconds", actual.stderr)
+
+    def test_the_time_devicectl_takes_counts_towards_the_wait(self):
+        stand_ins = StandIns(self, plan=[STILL_LOCKED] * 200)
+        (stand_ins.work / "attempt-seconds").write_text("2")
+        wait, attempt, poll = 4, 2, 1
+
+        began = time.monotonic()
+        actual = run([INSTALL, stand_ins.ipa(), "TEST-UDID"], stand_ins.environment(poll=poll, wait=wait))
+        elapsed = time.monotonic() - began
+
+        self.assertEqual(actual.returncode, 2, actual.stderr)
+        # The wait begins when the first attempt answers. Counting polls alone takes five attempts, 14 s.
+        self.assertLessEqual(len(stand_ins.calls()), 3)
+        self.assertLess(elapsed, attempt + wait + attempt + poll + 2)
+
+    def test_an_install_ends_when_the_process_that_started_it_is_killed(self):
+        stand_ins = StandIns(self, plan=[STILL_LOCKED] * 200)
+        output = stand_ins.work / "output"
+        # Stands in for `just`: a process that starts the install and waits for it.
+        with output.open("w") as stderr:
+            just = subprocess.Popen(
+                ["bash", "-c", 'bash "$@" & echo $! >"$PID_FILE"; wait', "just", str(INSTALL), str(stand_ins.ipa()), "TEST-UDID"],
+                env=stand_ins.environment(poll=1, wait=20, PID_FILE=str(stand_ins.work / "pid")),
+                stderr=stderr,
+            )
+        self.addCleanup(just.kill)
+        waiter = stand_ins.tmp / "phone-install-com.example.app-TEST-UDID.pid"
+        deadline = time.monotonic() + 30
+        while not waiter.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(waiter.exists(), "the install never started waiting")
+
+        just.kill()
+        just.wait()
+
+        install = int((stand_ins.work / "pid").read_text())
+        deadline = time.monotonic() + 10
+        ended = False
+        while not ended and time.monotonic() < deadline:
+            try:
+                os.kill(install, 0)
+                time.sleep(0.05)
+            except ProcessLookupError:
+                ended = True
+        self.assertTrue(ended, "the install outlived what started it")
+        self.assertIn("has ended, so the install ends too", output.read_text())
+        self.assertFalse(waiter.exists())
 
     def test_no_connected_iphone_fails_before_installing(self):
         stand_ins = StandIns(self, plan=["ok", "ok"], devices=[device("SIM", reality="simulated")])

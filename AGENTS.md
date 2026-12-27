@@ -463,8 +463,8 @@ modules, which build on services, which hold no UI (Seams and composition, below
   own. The team comes from
   `DEVELOPMENT_TEAM` in the environment, else from the Apple Development certificate Xcode puts in
   the Keychain once you sign in (Settings > Accounts). No team ID, certificate or profile is
-  committed. A locked iPhone is waited for (`PHONE_UNLOCK_WAIT`, 1800 seconds), and a newer install
-  ends an earlier one's wait; `tools/iphone/iphone_test.py` pins this against stand-in tools.
+  committed. A locked iPhone is waited for (`PHONE_UNLOCK_WAIT`, 1800 seconds), and a newer install,
+  or killing `just`, ends the wait; `tools/iphone/iphone_test.py` pins this against stand-in tools.
 - **Accessibility**: every control has an `accessibilityLabel`; an image that only decorates is
   `accessibilityHidden(true)`; rows that read as one item combine (`.accessibilityElement(children:
   .combine)`); animations respect `accessibilityReduceMotion`; sizes that should grow with text use

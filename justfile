@@ -98,7 +98,8 @@ test:
 #| # wildcard one, and fails before building when neither does. The device build changes the
 #| # configuration; analysing the ordinary one again afterwards keeps the next build from refusing to
 #| # discard the analysis cache. The .ipa is copied out before any wait for an unlock, so restoring
-#| # first is safe.
+#| # first is safe. The install script replaces the recipe's shell (`exec`), so its parent is `just`,
+#| # and it stops waiting when `just` is gone.
 #| # The watch app's profile is picked apart from the iPhone app's, since Xcode can sign the two # watchos:line
 #| # with different ones: an iPhone app with a capability takes its own, a watch app without the # watchos:line
 #| # team's wildcard. # watchos:line
@@ -118,7 +119,7 @@ test:
 #|     ipa="$({{BAZEL}} info "${device[@]}" execution_root 2>/dev/null)/$({{BAZEL}} cquery "${device[@]}" --output=files //Apps/ProjectName 2>/dev/null)"
 #|     restore
 #|     trap - EXIT
-#|     bash {{PROJECT_ROOT}}/tools/iphone/install-iphone-app.sh "$ipa" "$udid"
+#|     exec bash {{PROJECT_ROOT}}/tools/iphone/install-iphone-app.sh "$ipa" "$udid"
 #|
 #| [doc('Install and launch the optimized build, without the debug drawer, on the connected iPhone or the one with this UDID, waiting for it to be unlocked')]
 #| phone-install-release udid="":
@@ -136,7 +137,7 @@ test:
 #|     ipa="$({{BAZEL_RELEASE}} info --config=release "${device[@]}" execution_root 2>/dev/null)/$({{BAZEL_RELEASE}} cquery --config=release "${device[@]}" --output=files //Apps/ProjectName 2>/dev/null)"
 #|     restore
 #|     trap - EXIT
-#|     bash {{PROJECT_ROOT}}/tools/iphone/install-iphone-app.sh "$ipa" "$udid"
+#|     exec bash {{PROJECT_ROOT}}/tools/iphone/install-iphone-app.sh "$ipa" "$udid"
 # app:end
 # ios:begin
 #|
