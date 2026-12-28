@@ -460,6 +460,49 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertTrue((full / "docs" / "agents" / "wasm.md").is_file())
         self.assertTrue((full / "docs" / "agents" / "benchmarks.md").is_file())
 
+    def test_the_agents_md_check_passes_under_its_budget_and_names_the_largest_sections_over_it(self):
+        directory = self.render(self.scratch / "agents-md-budget", "--library")
+        agents = directory / "AGENTS.md"
+        check = directory / "tools" / "agents_md_test.py"
+        budget = int(re.search(r"^BUDGET = ([\d_]+)$", check.read_text(), re.MULTILINE).group(1))
+        module_line = "Sources/Demo/  é # not a heading\n"
+        layout = "## Layout\n\n```\n" + module_line * (budget // len(module_line)) + "```\n"
+
+        fresh = run("python3", "-I", str(check), cwd=directory)
+        agents.write_text("x" * budget)
+        at_budget = run("python3", "-I", str(check), cwd=directory)
+        agents.write_text("# Demo\n\n" + layout + "\n## App\n\nShort.\n")
+        over = run("python3", "-I", str(check), cwd=directory)
+
+        self.assertLess(budget, 150_000)
+        self.assertEqual(fresh.returncode, 0, fresh.stderr)
+        self.assertEqual(at_budget.returncode, 0, at_budget.stderr)
+        self.assertNotEqual(over.returncode, 0)
+        self.assertIn(f"AGENTS.md has {len(agents.read_text()):,} characters; its budget is {budget:,}.", over.stderr)
+        self.assertRegex(over.stderr, rf"Largest sections:\n +{len(layout) + 1:,}  ## Layout\n")
+        self.assertIn("docs/agents/ or the module's DocC catalog", over.stderr)
+
+    def test_every_types_agents_md_keeps_detail_out_and_fits_its_budget_with_the_most_options(self):
+        options = ["--benchmarks", "--mutation", "--fuzz", "--differential", "--compilation", "--architecture"]
+        renders = {
+            "library": ["--library", *options, "--trunk", "--performance", "--wasm", "--explore", "--views", "--examples",
+                        "--ios", "--simulator", "--watchos", "--tvos", "--visionos", "--android", "--windows"],
+            "server": ["--server", *options, "--trunk", "--performance", "--ios", "--simulator", "--fly", "--database"],
+            "embedded": ["--embedded", *options, "--trunk", "--wasm"],
+            "mcp": ["--mcp", *options, "--trunk"],
+            "app": ["--app", *options, "--watchos"]}
+        expected_rule = ("Layout gives a module one line, and detail goes in `docs/agents/` or DocC. "
+                         "`//tools:agents_md_test` fails when the file is over its budget.")
+        expected_blank_rule = "Layout gives a module one line, and detail goes in `docs/agents/` or the project's docs."
+
+        for name, flags in renders.items():
+            directory = self.render(self.scratch / f"most-options-{name}", *flags)
+            actual = run("python3", "-I", str(directory / "tools" / "agents_md_test.py"), cwd=directory)
+            self.assertEqual(actual.returncode, 0, name + actual.stderr)
+            self.assertIn(expected_rule, " ".join((directory / "AGENTS.md").read_text().split()), name)
+        blank = self.render_blank("blank-budget")
+        self.assertIn(expected_blank_rule, " ".join((blank / "AGENTS.md").read_text().split()))
+
     def test_agents_md_orders_tests_with_a_per_test_executor_and_keeps_the_process_wide_one_to_bazel_only_views(self):
         expected_rule = ("give each test its own serial executor (Afluent): "
                          "`let executor: QueueExecutor = .queue(label: \"<test>\")`")

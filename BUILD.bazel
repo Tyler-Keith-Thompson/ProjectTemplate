@@ -158,6 +158,9 @@ docc_site(
     tags = ["manual"],
 )
 
+# For its size check (tools/agents_md_test.py).
+exports_files(["AGENTS.md"])
+
 # SwiftLint's configurations, which `just lint` reads (tools/lint.bzl). # swiftui:line
 #| exports_files([".swiftlint.yml", ".swiftlint-tests.yml"])  # swiftui:line
 

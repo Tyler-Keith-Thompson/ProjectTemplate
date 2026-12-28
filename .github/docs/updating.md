@@ -29,6 +29,11 @@ with the project's name and options), then takes each file that changed between 
 
 It needs a clean worktree, never commits, and moves the stamp to the new commit, so `git diff`
 shows the whole update. Then resolve any conflicts, `just modules`, `just test`, and commit.
+`just test` fails while `AGENTS.md` is over the `BUDGET` in `tools/agents_md_test.py`, and lists the
+largest sections. A project already over it when an update brings the check trims `AGENTS.md` first,
+in a commit of its own: detail moves to `docs/agents/` or a DocC catalog. If the trim has to wait
+and the file is under 150,000 characters, set the project's `BUDGET` to the file's present size in
+the update's commit, then lower it with each trim until it is back at the template's.
 A generated file only one option's generator writes, such as `tools/ios.bzl` under `--simulator`,
 never appears in a render, so the merge can't see it go. After the merge, `update`, `add`, `remove`
 and `retype` run `scripts/modules.py` in the project and delete every file headed

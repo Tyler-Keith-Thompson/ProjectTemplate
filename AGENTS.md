@@ -143,8 +143,6 @@ the umbrella module and `swift/Package.swift` from it. Never edit the generated 
 external packages and platforms. `just modules` regenerates every `BUILD.bazel`, the umbrella <!-- !swiftpm:line -->
 module and `swift/Package.swift` (the packages Bazel resolves) from it. Never edit the generated <!-- !swiftpm:line -->
 files by hand. <!-- !swiftpm:line -->
-`just modules` refuses a table or function defined twice, as a template update can leave one:
-keep the definition holding the project's rows.
 
 - A module name takes a `Module` suffix only when it would otherwise equal its main type's name
   (`GreetingModule` would hold `Greeting`). No catch-all modules ("Core", "Utilities").
@@ -231,13 +229,11 @@ Every shell command gets a timeout. macOS has no `timeout`; use
 - Release builds use their own output base (see the justfile). Don't create other output bases
   or copies of the repo, and shut down any extra Bazel server you start.
 <!-- !blank:end -->
-- `tools/load-gate` (a Claude Code hook) holds a command that builds or tests while the machine
-  is busy, and says how long it waited. A `run_in_background` command waits in its own job, so the
-  session stays free. `LOAD_GATE=off` turns it off; its docstring has the rest.
+- `tools/load-gate` (a Claude Code hook) holds a build or test while the machine is busy; a
+  `run_in_background` one waits in its own job. `LOAD_GATE=off` turns it off.
 - A subagent runs only the build and tests its change touches, and leaves any run of more than a
-  few minutes, in the background too, to the main session. A subagent's prompt cache lasts 5
-  minutes and the main session's an hour; a subagent that waits longer pays for its whole context
-  again.
+  few minutes, in the background too, to the main session: its prompt cache lasts 5 minutes, and
+  waiting longer pays for its whole context again.
 <!-- !blank:begin -->
 - Run suites through Bazel, not `swift test --filter`. <!-- swiftpm:line -->
 - First-party warnings are errors (`tools/swift_rules.bzl`); dependencies build quietly. Fix the
@@ -868,6 +864,8 @@ library with none of that can skip this section.
 - The README is the front page: what the project is, how to install or run it, one short example,
   and links. Everything else (guides, every option, reference) goes in the DocC catalogs, which
   the README links to. A section that grows past a screen moves out there.
+- Every session loads this file, so keep it to rules: Layout gives a module one line, and detail
+  goes in `docs/agents/` or DocC. `//tools:agents_md_test` fails when the file is over its budget.
 - Run prose docs (READMEs, DocC articles, doc comments, this file and `docs/agents/`) through the
   `humanizer` skill (`/humanizer`) before committing them; not code, `//` comments, commit
   messages or backlog items.
@@ -879,6 +877,8 @@ library with none of that can skip this section.
 - The README is the front page: what the project is, how to install or run it, one short example,
   and links. Everything else (guides, every option, reference) goes in the project's docs, which
   the README links to. A section that grows past a screen moves out there.
+- Every session loads this file, so keep it to rules: Layout gives a module one line, and detail
+  goes in `docs/agents/` or the project's docs.
 - Run prose docs (READMEs, doc comments and this file) through the `humanizer` skill
   (`/humanizer`) before committing them; not code, comments, commit messages or backlog items.
 <!-- blank:end -->
