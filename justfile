@@ -49,9 +49,13 @@ test:
 #|
 # views:end
 # swiftui:begin
+#| # `//...` leaves out `manual` targets, and the aspect reaches an iOS-only library only through an app
+#| # or a test that uses it, so on a Mac the `manual` apps and UI tests are named too: the smoke test,
+#| # the simulator tests' hosts, the example apps. Only their reports are built, not the apps. Linux
+#| # has no toolchain to analyse them with.
 #| [doc('SwiftLint and a11y-check over every first-party target (tools/lint.bzl)')]
 #| lint:
-#|     {{BAZEL}} build //... --config=lint
+#|     manual=$(if uname | grep -q Darwin; then {{BAZEL}} query 'attr(tags, "\bmanual\b", kind("(_application|_ui_test) rule", //...))'; fi) && {{BAZEL}} build //... $manual --config=lint
 #|
 # swiftui:end
 # app:begin

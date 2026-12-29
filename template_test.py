@@ -4207,6 +4207,40 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertEqual(recipe("bench-simulated-compare"), [["simulated-current", "--fresh"], compare])
         self.assertEqual(recipe("bench-simulated"), [["simulated"]])
 
+    def test_lint_names_the_manual_apps_and_ui_tests_on_a_mac_alone_and_fails_when_their_query_does(self):
+        manual_targets = ["//Apps/Demo:Demo", "//tools/test_host:test_host"]
+        for label, flags in [("app", ["--app"]), ("views", ["--library", "--views"])]:
+            directory = self.render(self.scratch / f"lint-{label}", *flags)
+            # Stand-ins: uname names the host, and bazel answers a query and records every call.
+            tools = self.scratch / f"lint-{label}-tools"
+            tools.mkdir()
+            calls = tools / "calls.jsonl"
+            for name, body in [
+                ("uname", "import os\nprint(os.environ['STAND_IN_HOST'])\n"),
+                ("bazel", "import json, os, sys\n"
+                          f"with open({str(calls)!r}, 'a') as f:\n    f.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                          "if sys.argv[1] == 'query':\n"
+                          f"    print({chr(10).join(manual_targets)!r})\n"
+                          "    sys.exit(int(os.environ['STAND_IN_QUERY_STATUS']))\n"),
+            ]:
+                (tools / name).write_text(f"#!{sys.executable}\n{body}")
+                (tools / name).chmod(0o755)
+
+            def lint(host, query_status):
+                calls.write_text("")
+                environment = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}",
+                               "STAND_IN_HOST": host, "STAND_IN_QUERY_STATUS": str(query_status)}
+                result = subprocess.run(["just", "lint"], cwd=directory, env=environment, capture_output=True, text=True)
+                return result.returncode, [json.loads(line) for line in calls.read_text().splitlines()]
+
+            expected_query = ["query", r'attr(tags, "\bmanual\b", kind("(_application|_ui_test) rule", //...))']
+            self.assertEqual(lint("Darwin", 0),
+                             (0, [expected_query, ["build", "//...", *manual_targets, "--config=lint"]]), label)
+            self.assertEqual(lint("Linux", 0), (0, [["build", "//...", "--config=lint"]]), label)
+            status, actual = lint("Darwin", 7)
+            self.assertNotEqual(status, 0, label)
+            self.assertEqual(actual, [expected_query], label)
+
     def test_a_speed_reliant_target_lists_its_own_fixtures_and_check_refuses_one_without_performance_tests(self):
         directory = self.render(self.scratch / "performance-fixtures", "--library")
         modules = directory / "scripts" / "modules.py"
