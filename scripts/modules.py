@@ -355,6 +355,16 @@ IOS_MODULES = []  # !app:line
 #| WATCH_MODULES = ["DesignSystem"]
 # watchos:end
 # app:end
+# Modules only Apple platforms build, by name from MODULES: ones whose sources import an Apple
+# framework unconditionally (CryptoKit, Network, os). List a module for what it imports itself; its
+# dependents follow it. Bazel skips it and them off Apple platforms, so `bazel build //...` passes on
+# Linux, and Package.swift leaves them out there. The umbrella still builds on Linux, without them.
+# MACOS_MODULES are those that build on the Mac alone (CoreServices, AppKit): no other platform's
+# simulator tests, iOS module or docs can build one. A module that is to build on Linux puts the
+# code that needs the framework under `#if canImport(...)` instead, and is in neither table.
+# ["Pairing"]
+APPLE_ONLY_MODULES = []
+MACOS_MODULES = []
 IOS_MINIMUM = "18.0"
 # The watchOS, tvOS and visionOS simulator tests' deployment targets (WATCH_SIMULATOR_TESTS,
 # TVOS_SIMULATOR_TESTS, VISIONOS_SIMULATOR_TESTS): PLATFORMS' .watchOS, .tvOS and .visionOS.
@@ -1167,6 +1177,33 @@ def check():
         assert not simulator_only(name), f"{name} runs in the simulator alone, which PERFORMANCE_TESTS doesn't support"
     for name in IOS_MODULES:
         assert name in names, f"IOS_MODULES names unknown module {name}"
+    for table, listed in [("APPLE_ONLY_MODULES", APPLE_ONLY_MODULES), ("MACOS_MODULES", MACOS_MODULES)]:
+        for name in listed:
+            assert name in names, f"{table} names unknown module {name}"
+            assert listed.count(name) == 1, f"{table} lists {name} more than once"
+            assert name not in IOS_MODULES, f"{name} is in both {table} and IOS_MODULES: an iOS module builds for iOS alone already"
+            #| assert name not in FIRMWARE_MODULES, f"{name} is in both {table} and FIRMWARE_MODULES, and the chip has no Apple frameworks"  # embedded:line
+    for name in MACOS_MODULES:
+        assert name not in APPLE_ONLY_MODULES, f"{name} is in both MACOS_MODULES and APPLE_ONLY_MODULES: keep it in one"
+    for name in IOS_MODULES:
+        assert apple_oses(name) != ["macos"], f"the iOS module {name} depends on {macos_module(name)}, which only the Mac builds (MACOS_MODULES)"
+    for table, listed in [("SIMULATOR_TESTS", SIMULATOR_TESTS)] + [(apple_simulator_table_name(p[0]), p[2]) for p in apple_simulator_platforms()]:
+        for name in listed:
+            assert apple_oses(name) != ["macos"], \
+                f"{table} lists {name}, which depends on {macos_module(name)}, and only the Mac builds that (MACOS_MODULES)"
+    for name, _ in TEST_TARGETS:
+        assert not simulator_only(name) or apple_oses(name) != ["macos"], \
+            f"{name} runs in the simulator alone and depends on {macos_module(name)}, which only the Mac builds (MACOS_MODULES)"
+    # wasm:begin
+    # A Mac cross-compiles for WASI, and its manifest declares every Apple-only module.
+    for name in APPLE_ONLY_MODULES + MACOS_MODULES:
+        assert name in NON_WASI_TARGETS, f"{name} builds on Apple platforms alone: list it in NON_WASI_TARGETS too"
+    # wasm:end
+    # android:begin
+    # As it does for Android.
+    for name in APPLE_ONLY_MODULES + MACOS_MODULES:
+        assert name in NON_ANDROID_TARGETS, f"{name} builds on Apple platforms alone: list it in NON_ANDROID_TARGETS too"
+    # android:end
     for name in EXAMPLE_MODULES:
         assert name in names + plugins, f"EXAMPLE_MODULES names unknown module {name}"
     for name in NON_UMBRELLA_MODULES:
@@ -1444,7 +1481,10 @@ def os_version(text):
 
 def umbrella_import(name):
     """The umbrella's import of module `name`, left out on the platforms whose build leaves the module
-    out (the NON_<PLATFORM>_TARGETS tables)."""
+    out (the NON_<PLATFORM>_TARGETS tables), or builds only where it does (apple_oses)."""
+    oses = apple_oses(name)
+    if oses:
+        return f"#if {'os(macOS)' if oses == ['macos'] else 'canImport(Darwin)'}\n@_exported import {name}\n#endif\n"
     platforms = []
     platforms += ["WASI"] if name in NON_WASI_TARGETS else []  # wasm:line
     platforms += ["Windows"] if name in NON_WINDOWS_TARGETS else []  # windows:line
@@ -1490,6 +1530,78 @@ def package_dependencies():
             + [(TEST_SUPPORT, TEST_SUPPORT_DEPENDENCIES)]
             for d in deps if "/" in d and not d.startswith("//")}
     return [p for p in PACKAGES if p[0] in used]
+
+
+def first_party_reached(name):
+    """Every first-party target `name` depends on, itself included, but what the umbrella imports: it
+    leaves out the modules a platform doesn't build."""
+    graph = {m[0]: m[3] for m in MODULES + MACROS} | {e[0]: e[2] for e in EXECUTABLES} | dict(TEST_TARGETS)
+    graph[TEST_SUPPORT] = TEST_SUPPORT_DEPENDENCIES
+    reached, pending = [], [name]
+    while pending:
+        d = pending.pop()
+        if d not in reached:
+            reached.append(d)
+            pending += graph.get(d, [])
+    return reached
+
+
+def macos_module(name):
+    """The MACOS_MODULES module that first-party target `name` is or depends on, or None."""
+    return next((d for d in first_party_reached(name) if d in MACOS_MODULES), None)
+
+
+def apple_oses(name):
+    """The operating systems first-party target `name` builds on, as Bazel names them, when it is or
+    depends on a module in MACOS_MODULES or APPLE_ONLY_MODULES; empty when neither limits it."""
+    if macos_module(name):
+        return ["macos"]
+    return APPLE_OSES if set(first_party_reached(name)) & set(APPLE_ONLY_MODULES) else []
+
+
+def apple_only_targets():
+    """The targets Package.swift leaves out off Apple platforms: APPLE_ONLY_MODULES, MACOS_MODULES and
+    all that depends on them, but the umbrella."""
+    names = ([m[0] for m in package_modules() + MACROS] + [e[0] for e in EXECUTABLES] + [TEST_SUPPORT]
+             + [t[0] for t in package_tests()])
+    listed = [name for name in names if apple_oses(name)]
+    return listed + [performance_target(name) for name in listed if name in PERFORMANCE_TESTS]
+
+
+def module_compatible_attr(name):
+    """The `target_compatible_with` of a module in APPLE_ONLY_MODULES or MACOS_MODULES, or nothing. Bazel
+    skips its dependents with it, so they need none."""
+    if name in MACOS_MODULES:
+        return ("    # Imports a framework only macOS has (MACOS_MODULES in scripts/modules.py).\n"
+                '    target_compatible_with = ["@platforms//os:macos"],\n')
+    if name not in APPLE_ONLY_MODULES:
+        return ""
+    keys = "".join(f'        "@platforms//os:{os_name}": [],\n' for os_name in APPLE_OSES)
+    return ("    # Imports an Apple framework (APPLE_ONLY_MODULES in scripts/modules.py).\n"
+            "    target_compatible_with = select({\n"
+            f"{keys}"
+            '        "//conditions:default": ["@platforms//:incompatible"],\n'
+            "    }),\n")
+
+
+def umbrella_bazel_deps(names):
+    """The umbrella's `deps`: the modules it imports, those of some platforms alone (apple_oses) in a
+    `select`, as umbrella_import has them under `#if`."""
+    limited = {name: apple_oses(name) for name in names if apple_oses(name)}
+    if not limited:
+        return bazel_deps(names)
+    listed = "".join(f'        "{bazel_label(d)}",\n' for d in names if d not in limited)
+    keys = ""
+    for os_name in APPLE_OSES:
+        labels = "".join(f'            "{bazel_label(d)}",\n' for d, oses in limited.items() if os_name in oses)
+        keys += f'        "@platforms//os:{os_name}": [\n{labels}        ],\n' if labels else ""
+    return (
+        f"    deps = [\n{listed}    ] + select({{\n"
+        "        # APPLE_ONLY_MODULES and MACOS_MODULES in scripts/modules.py, and what depends on them.\n"
+        f"{keys}"
+        '        "//conditions:default": [],\n'
+        "    }),\n"
+    )
 
 
 def apple_only(d):
@@ -1666,6 +1778,18 @@ def package_swift():
             "let appleOnlyDependencies: [Package.Dependency] = []",
             "",
             "func appleOnly(_ products: Target.Dependency...) -> [Target.Dependency] { [] }",
+            "#endif",
+            "",
+        ]
+    if apple_only_targets():
+        lines += [
+            "// The targets only Apple platforms build (APPLE_ONLY_MODULES and MACOS_MODULES in",
+            "// scripts/modules.py, and what depends on them): on any other host the package leaves them",
+            "// out, with their products.",
+            "#if canImport(Darwin)",
+            "let appleOnlyTargets: Set<String> = []",
+            "#else",
+            "let appleOnlyTargets: Set<String> = [" + ", ".join(f'"{t}"' for t in apple_only_targets()) + "]",
             "#endif",
             "",
         ]
@@ -1846,9 +1970,11 @@ def package_swift():
 
 
 def left_out_sets(names=None):
-    """The manifest's sets of targets a build leaves out (non<Platform>Targets), one for each
-    NON_<PLATFORM>_TARGETS table that lists any of `names` (every target when None)."""
+    """The manifest's sets of targets a build leaves out (non<Platform>Targets, appleOnlyTargets), one
+    for each that lists any of `names` (every target when None)."""
     sets = []
+    if apple_only_targets() and (names is None or set(apple_only_targets()) & names):
+        sets.append("appleOnlyTargets")
     if NON_WASI_TARGETS and (names is None or set(NON_WASI_TARGETS) & names):  # wasm:line
         sets.append("nonWASITargets")  # wasm:line
     if NON_WINDOWS_TARGETS and (names is None or set(NON_WINDOWS_TARGETS) & names):  # windows:line
@@ -1892,11 +2018,14 @@ def dependency_manifest():
 
 
 # apple_docs:begin
-#| def docs_platforms(deps):
-#|     """The DOCS_PLATFORMS a module with `deps` is documented for besides the Mac: none when it uses an
+#| def docs_platforms(name, deps):
+#|     """The DOCS_PLATFORMS module `name` with `deps` is documented for besides the Mac: none when only
+#|     the Mac builds it (MACOS_MODULES, which the umbrella leaves out elsewhere) or when it uses an
 #|     Apple-only package (APPLE_ONLY_PACKAGES), directly or through other modules (the umbrella), as
 #|     those are view-test tools that don't build for every platform's devices (ViewInspector doesn't
 #|     for visionOS's), and a module on one has the same API everywhere it builds."""
+#|     if macos_module(name):
+#|         return []
 #|     modules = {m[0]: m[3] for m in MODULES}
 #|     seen, pending = set(), list(deps)
 #|     while pending:
@@ -1964,7 +2093,7 @@ def build_bazel(name, description, deps, linked=()):
     # embedded:end
     resources_load, srcs_attr, data_attr, resources = resources_bazel(name)
     generated_load, generated = generated_bazel(name)
-    deps_attr = bazel_deps(deps)
+    deps_attr = umbrella_bazel_deps(deps) if name == PROJECT and umbrella() else bazel_deps(deps)
     defines_attr = (
         "    # Mock<Protocol> types from @Mockable, in debug builds only (MOCKING in scripts/modules.py).\n"
         '    defines = select({"//tools:debug": ["MOCKING"], "//conditions:default": []}),\n'
@@ -2044,6 +2173,7 @@ def build_bazel(name, description, deps, linked=()):
             f"{copts}"
             f"{deps_attr}"
             f"{testing_attr}"
+            f"{module_compatible_attr(name)}"
             '    visibility = ["//visibility:public"],\n'
             ")\n"
             f"{resources}"
@@ -2052,7 +2182,7 @@ def build_bazel(name, description, deps, linked=()):
     doc_deps_attr = f"    deps = [\n{doc_deps}    ],\n" if doc_deps else ""
     docs_testing_attr = "    always_include_developer_search_paths = True,\n" if name in TESTING_MODULES else ""
     # apple_docs:begin
-    #| platforms = docs_platforms(deps)
+    #| platforms = docs_platforms(name, deps)
     #| docc_symbols = '"docc_archive", "docc_symbol_graph"' if platforms else '"docc_archive"'
     #| platform_graphs_attr, platform_graphs = platform_symbol_graphs_bazel(name, docs_testing_attr, platforms)
     # apple_docs:end
@@ -2076,6 +2206,7 @@ def build_bazel(name, description, deps, linked=()):
         f"{copts}"
         f"{deps_attr}"
         f"{testing_attr}"
+        f"{module_compatible_attr(name)}"
         '    visibility = ["//visibility:public"],\n'
         ")\n"
         f"{resources}"

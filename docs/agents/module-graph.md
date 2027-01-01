@@ -184,6 +184,33 @@ How to add each kind of target or package to `scripts/modules.py`. After any cha
   `Tests/ArchitectureTests` is one (`docs/agents/architecture-tests.md`). <!-- architecture:line -->
   Under `just mutate` the test reads the mutated module with its mutants written into it. <!-- mutation:line -->
   `check()` refuses a name that isn't a test target, and a simulator-only target.
+- Add a module that imports an Apple framework (CryptoKit, Network, os). If the project should offer
+  it on Linux too, put the code that needs the framework under `#if canImport(<Framework>)`, and a
+  test target left with nothing to run there in `APPLE_ONLY_TESTS`. If it makes no sense off Apple
+  platforms, import the framework plainly and list the module in `APPLE_ONLY_MODULES`, or in
+  `MACOS_MODULES` when only macOS has the framework (CoreServices, AppKit), then `just modules`.
+  List only modules that import such a framework themselves: whatever depends on one follows it.
+  A Mac builds, tests and documents a listed module like any other. On Linux:
+  - `bazel build //...` and `bazel test //...` skip the module and everything that depends on it
+    (modules, tests, executables). They skip `//:package_swift_test` as well, since it reads every <!-- swiftpm:line -->
+    module, so only a Mac compares Package.swift with the Bazel graph. <!-- swiftpm:line -->
+    (modules, tests, executables). <!-- !swiftpm:line -->
+  - Package.swift leaves the same targets out, with their products, so `swift build` and <!-- swiftpm:line -->
+    `swift test` pass. A Windows host leaves them out too. <!-- swiftpm:line -->
+  - The umbrella and its tests still build. The umbrella imports the module under `#if`, so code
+    that uses the module through it needs the same `#if canImport(Darwin)` (`#if os(macOS)` for a
+    `MACOS_MODULES` one).
+  - Naming a skipped target is an error, and `//:docs` depends on every module, so `just docs`
+    needs a Mac. Move the DocC workflow's job (`.github/workflows/docc.yml`) to one: replace its <!-- ci:line --><!-- !macos_docs:line -->
+    `runs-on` with `xcode-27` and delete its `container`. <!-- ci:line --><!-- !macos_docs:line -->
+
+  A package that supports iOS as well as macOS lists a `MACOS_MODULES` module in <!-- swiftpm:line -->
+  `NON_UMBRELLA_MODULES` too: SwiftPM builds everything the umbrella depends on, for every platform. <!-- swiftpm:line -->
+  A benchmark that imports a listed module breaks `just bench-simulated`, which builds in a Linux VM. <!-- benchmarks:line -->
+  `check()` refuses a name that isn't a module, one in both tables or in `IOS_MODULES`, and an iOS
+  module or simulator test that depends on a `MACOS_MODULES` module.
+  It wants a listed module in `NON_WASI_TARGETS` too. <!-- wasm:line -->
+  It wants a listed module in `NON_ANDROID_TARGETS` too. <!-- android:line -->
 - Add an example module (a demo app's views, a sample server's routes): a row in `MODULES` and its
   name in `EXAMPLE_MODULES`, then `just modules`. It builds and tests like any module, but has no
   library product, umbrella import or DocC archive, so neither it nor its dependencies ship. Only

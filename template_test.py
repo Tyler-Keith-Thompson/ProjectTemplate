@@ -3808,6 +3808,100 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertNotEqual(unlisted.returncode, 0)
         self.assertIn("APPLE_ONLY_GENERATED_SOURCES names NoSuchSource, which GENERATED_SOURCES doesn't", unlisted.stderr)
 
+    def test_apple_only_and_macos_modules_are_marked_in_both_builds_and_left_out_of_the_umbrella_elsewhere(self):
+        directory = self.render(self.scratch / "apple-only-modules", "--library", "--simulator")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        generated = ["Package.swift", f"Sources/{NAME}/{NAME}.swift", f"Sources/{NAME}/BUILD.bazel",
+                     "Sources/Greetings/BUILD.bazel", "Tests/GreetingsTests/BUILD.bazel"]
+        before = {path: (directory / path).read_text() for path in generated}
+        modules.write_text(original
+                           .replace("\nAPPLE_ONLY_MODULES = []", '\nAPPLE_ONLY_MODULES = ["Pairing"]', 1)
+                           .replace("\nMACOS_MODULES = []", '\nMACOS_MODULES = ["FileEvents"]', 1)
+                           .replace("\nMODULES = [\n", '\nMODULES = [\n    ("Pairing", "Apple", "Pairs.", []),\n'
+                                    '    ("Sessions", "Apple", "Uses Pairing.", ["Pairing"]),\n'
+                                    '    ("FileEvents", "Apple", "Watches.", []),\n', 1)
+                           .replace("\nTEST_TARGETS = [\n", '\nTEST_TARGETS = [\n    ("PairingTests", ["Pairing"]),\n', 1))
+        (directory / "Tests" / "PairingTests").mkdir()
+        (directory / "Tests" / "PairingTests" / "PairingTests.swift").write_text("")
+
+        listed = run(sys.executable, "scripts/modules.py", cwd=directory)
+        pairing, sessions, file_events = ((directory / "Sources" / name / "BUILD.bazel").read_text()
+                                          for name in ("Pairing", "Sessions", "FileEvents"))
+        manifest, umbrella, umbrella_build, greetings, _ = ((directory / path).read_text() for path in generated)
+        modules.write_text(original)
+        unlisted = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertIn('    target_compatible_with = select({\n        "@platforms//os:macos": [],\n        "@platforms//os:ios": [],\n',
+                      pairing)
+        self.assertIn('        "//conditions:default": ["@platforms//:incompatible"],\n', pairing)
+        self.assertIn('":PairingIOSSymbolGraph"', pairing)
+        self.assertNotIn("target_compatible_with", sessions)
+        self.assertIn('    target_compatible_with = ["@platforms//os:macos"],\n', file_events)
+        self.assertNotIn("SymbolGraph", file_events)
+        self.assertEqual(greetings, before["Sources/Greetings/BUILD.bazel"])
+        self.assertIn('#else\nlet appleOnlyTargets: Set<String> = ["Pairing", "Sessions", "FileEvents", "PairingTests"]\n#endif\n',
+                      manifest)
+        self.assertIn("    products: products.filter { !appleOnlyTargets.contains($0.name) },\n", manifest)
+        self.assertIn("#if canImport(Darwin)\n@_exported import Sessions\n#endif\n", umbrella)
+        self.assertIn("#if os(macOS)\n@_exported import FileEvents\n#endif\n", umbrella)
+        self.assertIn("\n@_exported import Greetings\n", umbrella)
+        self.assertIn('        "@platforms//os:macos": [\n            "//Sources/Pairing",\n            "//Sources/Sessions",\n'
+                      '            "//Sources/FileEvents",\n        ],\n        "@platforms//os:ios": [\n'
+                      '            "//Sources/Pairing",\n            "//Sources/Sessions",\n        ],\n', umbrella_build)
+        self.assertIn('        "//conditions:default": [],\n', umbrella_build)
+        self.assertIn(f'":{NAME}IOSSymbolGraph"', umbrella_build)
+        self.assertEqual(unlisted.returncode, 0, unlisted.stderr)
+        self.assertEqual({path: (directory / path).read_text() for path in generated}, before)
+
+    def test_a_project_with_no_apple_only_module_generates_nothing_for_them(self):
+        directory = self.render(self.scratch / "no-apple-only-modules", "--library")
+
+        actual = {path: path.read_text() for path in (directory / "Sources").rglob("BUILD.bazel")}
+
+        self.assertTrue(actual)
+        for path, text in actual.items():
+            self.assertNotIn("target_compatible_with", text, path)
+            self.assertNotIn("select({", text, path)
+        self.assertNotIn("#if", (directory / "Sources" / NAME / f"{NAME}.swift").read_text())
+        self.assertNotIn("appleOnlyTargets", (directory / "Package.swift").read_text())
+
+    def test_check_refuses_an_apple_only_module_it_cant_build_and_names_it(self):
+        directory = self.render(self.scratch / "apple-only-refusals", "--library", "--simulator", "--watchos", "--wasm")
+        modules = directory / "scripts" / "modules.py"
+        original = modules.read_text()
+        tables = {
+            "unknown": ({"APPLE_ONLY_MODULES": '["Nope"]'}, "APPLE_ONLY_MODULES names unknown module Nope"),
+            "unknown on the Mac": ({"MACOS_MODULES": '["Nope"]'}, "MACOS_MODULES names unknown module Nope"),
+            "twice": ({"MACOS_MODULES": '["Greetings", "Greetings"]'}, "MACOS_MODULES lists Greetings more than once"),
+            "both": ({"MACOS_MODULES": '["Greetings"]', "APPLE_ONLY_MODULES": '["Greetings"]', "WATCH_SIMULATOR_TESTS": "[]"},
+                     "Greetings is in both MACOS_MODULES and APPLE_ONLY_MODULES"),
+            "an iOS module": ({"APPLE_ONLY_MODULES": '["Greetings"]', "IOS_MODULES": '["Greetings"]', "WATCH_SIMULATOR_TESTS": "[]"},
+                              "Greetings is in both APPLE_ONLY_MODULES and IOS_MODULES"),
+            "under an iOS module": ({"MACOS_MODULES": '["Greetings"]', "IOS_MODULES": '["Screen"]', "WATCH_SIMULATOR_TESTS": "[]"},
+                                    "the iOS module Screen depends on Greetings, which only the Mac builds"),
+            "iOS simulator": ({"MACOS_MODULES": '["Greetings"]', "SIMULATOR_TESTS": '["GreetingsTests"]', "WATCH_SIMULATOR_TESTS": "[]"},
+                              "SIMULATOR_TESTS lists GreetingsTests, which depends on Greetings"),
+            "watch simulator": ({"MACOS_MODULES": '["Greetings"]'}, "WATCH_SIMULATOR_TESTS lists GreetingsTests, which depends on Greetings"),
+            "WASI": ({"APPLE_ONLY_MODULES": '["Greetings"]'}, "Greetings builds on Apple platforms alone: list it in NON_WASI_TARGETS too"),
+        }
+        actual = {}
+
+        for case, (values, _) in tables.items():
+            text = original
+            if "under" in case:
+                text = text.replace("\nMODULES = [\n", '\nMODULES = [\n    ("Screen", "App", "A screen.", ["Greetings"]),\n', 1)
+            for table, value in values.items():
+                text, count = re.subn(rf"^{table} = \[.*\]$", f"{table} = {value}", text, count=1, flags=re.M)
+                self.assertEqual(count, 1, table)
+            modules.write_text(text)
+            actual[case] = run(sys.executable, "scripts/modules.py", cwd=directory)
+
+        for case, (_, message) in tables.items():
+            self.assertNotEqual(actual[case].returncode, 0, case)
+            self.assertIn(message, actual[case].stderr, case)
+
     def test_a_target_whose_only_sources_are_generated_copies_globs_with_allow_empty(self):
         directory = self.render(self.scratch / "generated-only", "--library")
         modules = directory / "scripts" / "modules.py"
