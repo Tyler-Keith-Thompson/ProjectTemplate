@@ -2,8 +2,8 @@
 
 import unittest
 
-# In characters, about twice the template's largest render. The owner's maximum is 150,000.
-BUDGET = 80_000
+# In characters, about twice the template's largest render.
+BUDGET = 30_000
 LARGEST_SECTIONS = 5
 
 

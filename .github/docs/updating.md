@@ -31,9 +31,19 @@ It needs a clean worktree, never commits, and moves the stamp to the new commit,
 shows the whole update. Then resolve any conflicts, `just modules`, `just test`, and commit.
 `just test` fails while `AGENTS.md` is over the `BUDGET` in `tools/agents_md_test.py`, and lists the
 largest sections. A project already over it when an update brings the check trims `AGENTS.md` first,
-in a commit of its own: detail moves to `docs/agents/` or a DocC catalog. If the trim has to wait
-and the file is under 150,000 characters, set the project's `BUDGET` to the file's present size in
-the update's commit, then lower it with each trim until it is back at the template's.
+in a commit of its own: detail moves to `docs/agents/` or a DocC catalog. If the trim has to wait,
+set the project's `BUDGET` to the file's present size in the update's commit, then lower it with
+each trim until it is back at the template's.
+
+The `BUDGET` is 30,000 characters. An update that lowers it from 80,000 also brings the short
+sections of `AGENTS.md`, whose full text is now in `docs/agents/` (`code.md`, `tests.md`,
+`features.md`, `commands.md`, and a file for the type, such as `app.md`). Sections the project never
+edited shrink by themselves. One it did edit conflicts: take the template's short version, and move
+what the project added to the matching file in `docs/agents/`. Sections only the project has keep
+their text, though one right after a changed section can land inside its conflict markers: keep it when
+resolving. If `just test` still fails, move their detail out next. A project that set a `BUDGET` of
+its own gets a conflict on that line: keep its number until the trim is done.
+
 A generated file only one option's generator writes, such as `tools/ios.bzl` under `--simulator`,
 never appears in a render, so the merge can't see it go. After the merge, `update`, `add`, `remove`
 and `retype` run `scripts/modules.py` in the project and delete every file headed

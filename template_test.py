@@ -332,7 +332,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("justfile: {{BAZEL}} run //Apps/Demo", result.stdout)
         self.assertEqual(build.read_text().count(load), 2)
 
-    # The bullets every variant of AGENTS.md's Errors section keeps word for word.
+    # The bullets every variant of docs/agents/code.md's Errors section keeps word for word.
     INVARIANT_BULLETS = (
         "- **Invariant-breaking mutations throw on the plain spelling** and change nothing, with one typed\n"
         "  error per invariant whose cases make a single `catch` exhaustive.\n"
@@ -348,16 +348,20 @@ class TemplateCommandTests(unittest.TestCase):
         directory = self.render(self.scratch / "throwing-library", "--library")
 
         agents = (directory / "AGENTS.md").read_text()
+        code = (directory / "docs" / "agents" / "code.md").read_text()
+        features = (directory / "docs" / "agents" / "features.md").read_text()
         greeting = (directory / "Sources" / "Greetings" / "Greeting.swift").read_text()
 
-        for phrase in ("checked:", "Plain spellings trap", "exit tests for every trap", "Performance patterns"):
-            self.assertNotIn(phrase, agents)
-        self.assertIn("- **Everything that can fail throws** a typed, payload-free error from its one spelling", agents)
-        self.assertIn("`--performance`", agents)
-        self.assertIn("   - every error the code throws, each from the input that causes it;\n", agents)
-        self.assertIn("Their conventions carry over: value types, typed errors, tests with Swift Testing.\n", agents)
-        self.assertIn("### Errors\n\n- **Everything that can fail throws**", agents)
-        self.assertIn(self.INVARIANT_BULLETS, agents)
+        for phrase in ("checked:", "Plain spellings trap", "exit test", "Performance patterns"):
+            for text in (agents.replace("Exit tests", ""), code, features):
+                self.assertNotIn(phrase, text)
+        for text in (agents, code):
+            self.assertIn("- **Everything that can fail throws** a typed, payload-free error from its one spelling", text)
+        self.assertIn("`--performance`", code)
+        self.assertIn("   - every error the code throws, each from the input that causes it;\n", features)
+        self.assertIn("Their conventions carry over: value types, typed errors, tests with Swift Testing.\n", code)
+        self.assertIn("### Errors\n\n- **Everything that can fail throws**", code)
+        self.assertIn(self.INVARIANT_BULLETS, code)
         self.assertIn("public init(name: String) throws(EmptyName) {", greeting)
         for absent in ("checkedName", "precondition(", "@inlinable", "@frozen"):
             self.assertNotIn(absent, greeting)
@@ -366,23 +370,29 @@ class TemplateCommandTests(unittest.TestCase):
 
     def test_a_library_with_performance_keeps_trap_and_checked_spellings_and_the_performance_patterns(self):
         directory = self.render(self.scratch / "performance-library", "--library", "--performance")
-        template_agents = git("show", "HEAD~0:AGENTS.md", cwd=self.template)
+        template_code = git("show", "HEAD~0:docs/agents/code.md", cwd=self.template)
 
         agents = (directory / "AGENTS.md").read_text()
+        code = (directory / "docs" / "agents" / "code.md").read_text()
+        features = (directory / "docs" / "agents" / "features.md").read_text()
+        tests = (directory / "docs" / "agents" / "tests.md").read_text()
         greeting = (directory / "Sources" / "Greetings" / "Greeting.swift").read_text()
 
-        self.assertIn("### Errors\n\n" + self.TRAP_BULLETS + self.INVARIANT_BULLETS, agents)
-        self.assertIn("   - `checked:` spellings and their errors;\n   - exit tests for every trap;\n", agents)
+        self.assertIn("### Errors\n\n" + self.TRAP_BULLETS + self.INVARIANT_BULLETS, code)
+        self.assertIn("   - `checked:` spellings and their errors;\n   - exit tests for every trap;\n", features)
         self.assertIn("Their conventions carry over: value types, typed errors, `checked:` spellings that throw where\n"
-                      "the plain spelling traps, tests with Swift Testing.\n", agents)
-        self.assertIn('("The checked spelling throws EmptyName for an empty name")', agents)
-        self.assertNotIn("Everything that can fail throws", agents)
-        patterns = agents[agents.index("### Performance patterns"):]
+                      "the plain spelling traps, tests with Swift Testing.\n", code)
+        self.assertIn('("The checked spelling throws EmptyName for an empty name")', tests)
+        self.assertIn("- **Plain spellings trap** on a precondition failure", agents)
+        self.assertIn("`docs/agents/code.md` (Performance patterns)", agents)
+        for text in (agents, code):
+            self.assertNotIn("Everything that can fail throws", text)
+            self.assertNotIn("performance:", text)
+        patterns = code[code.index("### Performance patterns"):]
         self.assertIn("- Write overflow guards as comparisons (`x <= Int.max / 4`), not a discarded\n"
                       "  `multipliedReportingOverflow` result.\n", patterns)
-        self.assertTrue(agents.endswith("`multipliedReportingOverflow` result.\n"))
-        self.assertNotIn("performance:", agents)
-        self.assertIn("### Performance patterns", template_agents)
+        self.assertTrue(code.endswith("`multipliedReportingOverflow` result.\n"))
+        self.assertIn("### Performance patterns", template_code)
         self.assertIn('precondition(!name.isEmpty, "A greeting needs a name")', greeting)
         self.assertIn("public init(checkedName name: String) throws(EmptyName) {", greeting)
         self.assertTrue((directory / "Tests" / "GreetingsTests" / "GreetingExitTests.swift").is_file())
@@ -443,11 +453,19 @@ class TemplateCommandTests(unittest.TestCase):
 
     def test_agents_md_names_every_how_to_a_render_ships_and_an_options_how_to_ships_with_it_alone(self):
         plain = self.render(self.scratch / "how-tos-plain", "--library")
+        types = [self.render(self.scratch / f"how-tos-{flags[0][2:]}-{len(flags)}", *flags)
+                 for flags in (["--server"], ["--embedded"], ["--mcp"], ["--app"], ["--library", "--views"])]
+        when = re.compile(r"Read `docs/agents/([\w-]+\.md)`[^.]*?\b(?:before|when)\b")
         full = self.render(self.scratch / "how-tos-full", "--library", "--wasm", "--benchmarks")
         marker = re.compile(r"<!--|\w:(?:line|begin|end)\b")
 
-        for directory in (plain, full):
+        for directory in (plain, full, *types):
             agents = (directory / "AGENTS.md").read_text()
+            own = {"how-tos-server-1": "server.md", "how-tos-embedded-1": "firmware.md", "how-tos-mcp-1": "mcp.md",
+                   "how-tos-app-1": "app.md", "how-tos-library-2": "views.md"}.get(directory.name)
+            expected_read_when = {"code.md", "features.md", "commands.md"} | ({own} if own else set())
+            self.assertLessEqual(expected_read_when, set(when.findall(agents)), directory.name)
+            self.assertIn("`docs/agents/tests.md` before writing tests", agents)
             how_tos = sorted((directory / "docs" / "agents").glob("*.md"))
             self.assertTrue(how_tos)
             for how_to in how_tos:
@@ -474,7 +492,7 @@ class TemplateCommandTests(unittest.TestCase):
         agents.write_text("# Demo\n\n" + layout + "\n## App\n\nShort.\n")
         over = run("python3", "-I", str(check), cwd=directory)
 
-        self.assertLess(budget, 150_000)
+        self.assertLess(budget, 80_000)
         self.assertEqual(fresh.returncode, 0, fresh.stderr)
         self.assertEqual(at_budget.returncode, 0, at_budget.stderr)
         self.assertNotEqual(over.returncode, 0)
@@ -493,8 +511,10 @@ class TemplateCommandTests(unittest.TestCase):
             "app": ["--app", *options, "--watchos"]}
         expected_rule = ("Layout gives a module one line, and detail goes in `docs/agents/` or DocC. "
                          "`//tools:agents_md_test` fails when the file is over its budget.")
-        expected_blank_rule = "Layout gives a module one line, and detail goes in `docs/agents/` or the project's docs."
+        expected_blank_rule = "Layout gives a module one line, and detail goes in the project's docs."
 
+        fresh = self.render(self.scratch / "fresh-library-size", "--library")
+        self.assertLessEqual(len((fresh / "AGENTS.md").read_text()), 12_000)
         for name, flags in renders.items():
             directory = self.render(self.scratch / f"most-options-{name}", *flags)
             actual = run("python3", "-I", str(directory / "tools" / "agents_md_test.py"), cwd=directory)
@@ -503,7 +523,7 @@ class TemplateCommandTests(unittest.TestCase):
         blank = self.render_blank("blank-budget")
         self.assertIn(expected_blank_rule, " ".join((blank / "AGENTS.md").read_text().split()))
 
-    def test_agents_md_orders_tests_with_a_per_test_executor_and_keeps_the_process_wide_one_to_bazel_only_views(self):
+    def test_the_test_rules_order_tests_with_a_per_test_executor_and_keeps_the_process_wide_one_to_bazel_only_views(self):
         expected_rule = ("give each test its own serial executor (Afluent): "
                          "`let executor: QueueExecutor = .queue(label: \"<test>\")`")
         expected_conditions = ("only while the suite, the test and the reader closures are nonisolated "
@@ -513,15 +533,19 @@ class TemplateCommandTests(unittest.TestCase):
         expected_app_reason = "safe here because Package.swift leaves these targets out: only Bazel runs them"
         renders = {flag: self.render(self.scratch / f"executor{flag}", flag) for flag in ("--library", "--server", "--app")}
 
-        actual = {flag: " ".join((directory / "AGENTS.md").read_text().split()) for flag, directory in renders.items()}
+        actual = {flag: " ".join((directory / "docs" / "agents" / "tests.md").read_text().split())
+                  for flag, directory in renders.items()}
+        app = " ".join((renders["--app"] / "docs" / "agents" / "app.md").read_text().split())
 
-        for flag, agents in actual.items():
-            self.assertIn(expected_rule, agents, flag)
-            self.assertIn(expected_conditions, agents, flag)
-            self.assertIn(expected_ban, agents, flag)
-        self.assertIn(expected_app_reason, actual["--app"])
+        for flag, tests in actual.items():
+            self.assertIn(expected_rule, tests, flag)
+            self.assertIn(expected_conditions, tests, flag)
+            self.assertIn(expected_ban, tests, flag)
+            self.assertIn("Never use `withMainSerialExecutor` in a target `swift test` runs",
+                          (renders[flag] / "AGENTS.md").read_text(), flag)
+        self.assertIn(expected_app_reason, app)
         self.assertIn("one process per target, and one suite at a time within it (`SERIAL_SUITES_ENV` in `scripts/modules.py`)",
-                      actual["--app"])
+                      app)
         self.assertNotIn(expected_app_reason, actual["--library"])
         self.assertNotIn(expected_app_reason, actual["--server"])
 
@@ -530,11 +554,13 @@ class TemplateCommandTests(unittest.TestCase):
         agents_md = self.template / "AGENTS.md"
         how_to = self.template / "docs" / "agents" / "module-graph.md"
         stock = agents_md.read_text()
-        pointer = "- `module-graph.md`: modules, test targets, executables, external packages and mocks.\n"
+        pointer = "- `module-graph.md`: modules, test targets, executables, external packages, mocks.\n"
         self.assertIn(pointer, stock)
         git("checkout", "-q", "-b", "before-how-tos", cwd=self.template)
         agents_md.write_text(stock.replace(pointer, how_to.read_text().split("## Modules and test targets\n\n", 1)[1]))
         how_to.unlink()
+        for added in ("code.md", "tests.md", "features.md", "commands.md"):
+            (self.template / "docs" / "agents" / added).unlink()
         git("commit", "-q", "-am", "before docs/agents/module-graph.md", cwd=self.template)
         before = git("rev-parse", "HEAD", cwd=self.template)
         result = run("bash", str(self.template / "bootstrap.sh"), "--render-only", "--library", NAME,
@@ -557,6 +583,10 @@ class TemplateCommandTests(unittest.TestCase):
         actual = project_agents.read_text()
         self.assertEqual((project / "docs" / "agents" / "module-graph.md").read_bytes(),
                          (expected / "docs" / "agents" / "module-graph.md").read_bytes())
+        for added in ("code.md", "tests.md", "features.md", "commands.md"):
+            self.assertEqual((project / "docs" / "agents" / added).read_bytes(),
+                             (expected / "docs" / "agents" / added).read_bytes())
+        self.assertIn("docs/agents/code.md", actual)
         self.assertIn(pointer, actual)
         self.assertNotIn("- Add a module: a row in `MODULES`", actual)
         self.assertTrue(actual.endswith(own_section), actual[-300:])
@@ -1241,7 +1271,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertIn("    - Android / Swift for Android\n", (directory / ".trunk" / "trunk.yaml").read_text())
         self.assertIn('    "scripts/android.py",\n', modules)
         self.assertIn(".github/workflows/Android.yml", (directory / "docs" / "agents" / "android.md").read_text())
-        self.assertIn(".github/workflows/Android.yml", (directory / "AGENTS.md").read_text())
+        self.assertIn(".github/workflows/Android.yml", (directory / "docs" / "agents" / "commands.md").read_text())
         self.assertIn("ANDROID_SDK_SHA256", (directory / "docs" / "agents" / "swift-version.md").read_text())
 
     def test_android_without_ci_renders_no_workflow_and_no_mention_of_one(self):
@@ -1311,6 +1341,7 @@ class TemplateCommandTests(unittest.TestCase):
             self.assertIn(section, actual)
         for section in swift_only:
             self.assertNotIn(section, actual)
+        self.assertNotIn("docs/agents", actual)
 
     def render_blank(self, label):
         directory = self.scratch / label
@@ -1466,7 +1497,7 @@ class TemplateCommandTests(unittest.TestCase):
         install = actual["justfile"].decode().split("\ninstall:\n", 1)[1].split("\n\n", 1)[0]
         self.assertIn("{{BAZEL_RELEASE}} build --config=release //Sources/DemoMCP", install)
         self.assertNotIn("{{SWIFT}}", install)
-        self.assertIn("`just install`", actual["AGENTS.md"].decode())
+        self.assertIn("`just install`", actual["docs/agents/mcp.md"].decode())
 
     def test_no_swiftpm_is_refused_for_the_types_that_need_it_and_with_the_options_that_build_with_it(self):
         expected_types = {"--library": "a library publishes its Package.swift",
@@ -1652,7 +1683,7 @@ class TemplateCommandTests(unittest.TestCase):
         self.assertTrue((directory / "scripts" / "windows_ci.py").is_file())
         self.assertTrue((directory / "docs" / "agents" / "windows.md").is_file())
         self.assertIn("NON_WINDOWS_TARGETS = []\n", (directory / "scripts" / "modules.py").read_text())
-        self.assertIn("rules_swift's Windows support", (directory / "AGENTS.md").read_text())
+        self.assertIn("rules_swift's Windows support", (directory / "docs" / "agents" / "commands.md").read_text())
 
     def test_a_library_without_windows_renders_none_of_it(self):
         directory = self.render(self.scratch / "no-windows-library", "--library", "--trunk", "--wasm")
